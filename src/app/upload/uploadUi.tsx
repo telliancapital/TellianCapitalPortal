@@ -13,6 +13,8 @@ export interface ReportRow {
   name: string;
   status: "routed" | "rejected";
   reason?: PrecheckReason | ResultReason;
+  /* Personalized: the account taken from the file name. */
+  account?: string;
 }
 
 export function formatBytes(bytes: number): string {
@@ -87,6 +89,8 @@ export const TONE_COLOR: Record<Tone, string> = {
 export interface TableRow {
   key: string;
   name: string;
+  /* Shown as its own column as soon as one row has it (personalized). */
+  account?: string;
   size?: number;
   tone: Tone;
   status: string;
@@ -97,12 +101,14 @@ export interface TableRow {
 
 export function FileTable({ rows, t }: { rows: TableRow[]; t: T }) {
   const showSize = rows.some((r) => r.size !== undefined);
+  const showAccount = rows.some((r) => r.account !== undefined);
   return (
     <div style={{ overflowX: "auto", marginTop: 16, maxHeight: 520, overflowY: "auto", border: `1px solid ${C.line}` }}>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead style={{ position: "sticky", top: 0, backgroundColor: C.bg }}>
           <tr>
             <th scope="col" style={headCell}>{t("upload.col.file")}</th>
+            {showAccount && <th scope="col" style={headCell}>{t("upload.col.account")}</th>}
             {showSize && <th scope="col" style={headCell}>{t("upload.col.size")}</th>}
             <th scope="col" style={headCell}>{t("upload.col.status")}</th>
             <th scope="col" style={headCell}>{t("upload.col.reason")}</th>
@@ -112,6 +118,7 @@ export function FileTable({ rows, t }: { rows: TableRow[]; t: T }) {
           {rows.map((r) => (
             <tr key={r.key}>
               <td style={{ ...cell, wordBreak: "break-all" }}>{r.name}</td>
+              {showAccount && <td style={{ ...cell, wordBreak: "break-all" }}>{r.account ?? "—"}</td>}
               {showSize && (
                 <td style={{ ...cell, whiteSpace: "nowrap", color: C.stoneText }}>
                   {r.size !== undefined ? formatBytes(r.size) : ""}
@@ -138,6 +145,7 @@ export function Report({
   failed,
   error,
   meta,
+  personalized = false,
   rows,
   secondaryLabel,
   onSecondary,
@@ -149,6 +157,8 @@ export function Report({
   error?: string;
   /* Extra line under the headline (history: date, uploader, action). */
   meta?: string;
+  /* Personalized batch: show the account each file belongs to. */
+  personalized?: boolean;
   rows: ReportRow[];
   secondaryLabel: string;
   onSecondary: () => void;
@@ -157,9 +167,15 @@ export function Report({
 
   function exportCsv() {
     const csv = toCsv([
-      [t("upload.col.file"), t("upload.col.status"), t("upload.col.reason")],
+      [
+        t("upload.col.file"),
+        ...(personalized ? [t("upload.col.account")] : []),
+        t("upload.col.status"),
+        t("upload.col.reason"),
+      ],
       ...rows.map((r) => [
         r.name,
+        ...(personalized ? [r.account ?? ""] : []),
         t(r.status === "routed" ? "upload.status.routed" : "upload.status.rejected"),
         reasonLabel(r.reason, t),
       ]),
@@ -196,6 +212,7 @@ export function Report({
         rows={rows.map((r, index) => ({
           key: `${index}`,
           name: r.name,
+          account: personalized ? (r.account ?? "—") : undefined,
           tone: r.status === "routed" ? "success" : "error",
           status: t(r.status === "routed" ? "upload.status.routed" : "upload.status.rejected"),
           detail: reasonLabel(r.reason, t),

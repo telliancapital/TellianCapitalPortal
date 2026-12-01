@@ -12,7 +12,9 @@ import {
   batchPrefix,
   createBatchId,
   looksPersonalized,
+  parsePersonalizedName,
   precheckFile,
+  type BatchKind,
   type BatchManifest,
   type BatchMode,
   type BatchResult,
@@ -21,6 +23,8 @@ import {
 import { BatchHistory, useBatchHistory } from "./BatchHistory";
 import {
   getUploadSession,
+  listAccountFileNames,
+  listAccountIds,
   listGeneralFileNames,
   putObject,
   readBatchResult,
@@ -53,7 +57,10 @@ interface Item {
   file: File;
   /* Why the browser check rejected the file; null = valid. */
   reason: PrecheckReason | null;
+  /* General batch: the name looks like a personalized document (warning). */
   personalized: boolean;
+  /* Personalized batch: the account taken from the file name. */
+  account: string | null;
   status: UploadStatus;
   progress: number;
 }
@@ -147,6 +154,7 @@ function Uploader() {
   const [mode, setMode] = useState<BatchMode>("new");
   const [step, setStep] = useState<Step>("select");
   const [items, setItems] = useState<Item[]>([]);
+  const [kind, setKind] = useState<BatchKind>("general");
   const [checking, setChecking] = useState(false);
   const [selectError, setSelectError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -197,7 +205,8 @@ function Uploader() {
     setStep("select");
   }
 
-  /* Step 1 → 2: type, size and duplicate checks. */
+  /* Step 1 → 2: type, size and duplicate checks; for personalized files
+     also the name pattern and whether the account exists. */
   async function handleFiles(list: FileList | null) {
     const files = Array.from(list ?? []);
     if (files.length === 0 || checking) return;
@@ -209,14 +218,29 @@ function Uploader() {
 
     setChecking(true);
     try {
-      const [existing, reasons] = await Promise.all([
-        listGeneralFileNames(),
-        Promise.all(files.map(precheckFile)),
+      const personalized = kind === "personalized";
+      const accountOf = (file: File) =>
+        personalized ? (parsePersonalizedName(file.name)?.accountId ?? null) : null;
+
+      // What already exists: general names, or accounts and their names.
+      const general = personalized ? new Set<string>() : await listGeneralFileNames();
+      const accounts = personalized ? await listAccountIds() : new Set<string>();
+      const byAccount = await listAccountFileNames([
+        ...new Set(files.flatMap((f) => accountOf(f) ?? []).filter((id) => accounts.has(id))),
       ]);
+      const reasons = await Promise.all(files.map(precheckFile));
+
       const seen = new Set<string>();
       const next = files.map((file, index): Item => {
+        const account = accountOf(file);
         let reason = reasons[index];
+        if (!reason && personalized) {
+          if (!account) reason = "bad_name_pattern";
+          else if (!accounts.has(account)) reason = "unknown_account";
+        }
         if (!reason) {
+          // Per account for personalized files: the name carries the account.
+          const existing = account ? (byAccount.get(account) ?? new Set<string>()) : general;
           if (seen.has(file.name)) reason = "duplicate_in_batch";
           else if (mode === "new" && existing.has(file.name)) reason = "duplicate";
           else if (mode === "replace" && !existing.has(file.name)) reason = "not_found";
@@ -226,7 +250,8 @@ function Uploader() {
           id: `${index}`,
           file,
           reason,
-          personalized: looksPersonalized(file.name),
+          personalized: !personalized && looksPersonalized(file.name),
+          account,
           status: "pending",
           progress: 0,
         };
@@ -249,7 +274,7 @@ function Uploader() {
     let shown = 0;
     try {
       await putObject(
-        `${batchPrefix(batchRef.current)}${item.file.name}`,
+        `${batchPrefix(kind, batchRef.current)}${item.file.name}`,
         item.file,
         "application/pdf",
         (fraction) => {
@@ -310,7 +335,7 @@ function Uploader() {
       const manifest: BatchManifest = {
         version: 1,
         batchId: batchRef.current,
-        kind: "general",
+        kind,
         mode,
         uploadedBy: { username: session.username, sub: session.sub, email: session.email },
         createdAt: new Date().toISOString(),
@@ -322,7 +347,7 @@ function Uploader() {
         ),
       };
       await putObject(
-        `${batchPrefix(batchRef.current)}${MANIFEST_FILENAME}`,
+        `${batchPrefix(kind, batchRef.current)}${MANIFEST_FILENAME}`,
         new Blob([JSON.stringify(manifest)], { type: "application/json" }),
         "application/json",
       );
@@ -338,7 +363,7 @@ function Uploader() {
     setPhase("waiting");
     for (let attempt = 0; attempt < POLL_ATTEMPTS && aliveRef.current; attempt++) {
       try {
-        const found = await readBatchResult(batchRef.current);
+        const found = await readBatchResult(kind, batchRef.current);
         if (found) {
           if (aliveRef.current) {
             setResult(found);
@@ -363,16 +388,12 @@ function Uploader() {
       <div className="flex flex-wrap" style={{ gap: 32 }}>
         <Segmented
           label={t("upload.kind.label")}
-          value="general"
-          disabled={step !== "select"}
-          onChange={() => undefined}
+          value={kind}
+          disabled={step !== "select" || checking}
+          onChange={(v) => setKind(v as BatchKind)}
           options={[
             { value: "general", label: t("upload.kind.general") },
-            {
-              value: "personalized",
-              label: `${t("upload.kind.personalized")} (${t("upload.kind.soon")})`,
-              disabled: true,
-            },
+            { value: "personalized", label: t("upload.kind.personalized") },
           ]}
         />
         <Segmented
@@ -386,6 +407,11 @@ function Uploader() {
           ]}
         />
       </div>
+      {kind === "personalized" && (
+        <p style={{ fontFamily: sans, fontSize: 13, color: C.stoneText, margin: "12px 0 0 0", lineHeight: 1.5 }}>
+          {t("upload.kind.personalizedHint")}
+        </p>
+      )}
       {mode === "replace" && (
         <p style={{ fontFamily: sans, fontSize: 13, color: C.warning, margin: "12px 0 0 0", lineHeight: 1.5 }}>
           {t("upload.mode.replaceHint")}
@@ -503,6 +529,7 @@ function Uploader() {
             rows={items.map((it) => ({
               key: it.id,
               name: it.file.name,
+              account: kind === "personalized" ? (it.account ?? "—") : undefined,
               size: it.file.size,
               tone: it.reason ? "error" : "success",
               status: it.reason ? t("upload.status.rejected") : t("upload.status.valid"),
@@ -554,6 +581,7 @@ function Uploader() {
           batchId={result.batchId}
           failed={result.status === "failed"}
           error={result.error}
+          personalized={kind === "personalized"}
           rows={[
             ...result.files,
             ...rejected.map(
@@ -561,6 +589,7 @@ function Uploader() {
                 name: it.file.name,
                 status: "rejected",
                 reason: it.reason ?? undefined,
+                account: it.account ?? undefined,
               }),
             ),
           ]}
@@ -749,6 +778,7 @@ function UploadProgress({
         rows={items.map((it) => ({
           key: it.id,
           name: it.file.name,
+          account: it.account ?? undefined,
           size: it.file.size,
           tone: tone[it.status],
           status:

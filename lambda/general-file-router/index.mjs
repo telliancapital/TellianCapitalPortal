@@ -1,9 +1,16 @@
-// General file router — triggered when a manifest.json arrives in
-// general-documents/incoming/<batchId>/. Re-checks every file of the batch
-// and moves the valid ones to the general documents folder; rejected files
+// File router — triggered when a manifest.json arrives in a landing folder:
+//   general-documents/incoming/<batchId>/       -> General//<file>
+//   personalized-documents/incoming/<batchId>/  -> reports/<accountId>/<file>
+// Re-checks every file of the batch and moves the valid ones; rejected files
 // stay in the landing folder (a lifecycle rule removes them after 2 days).
 // Writes result.json next to the manifest for the portal's final report, and
-// a permanent record of the batch to general-documents/history/.
+// a permanent record of the batch to <kind>-documents/history/.
+//
+// Personalized files are named <label>_<accountId>_<number>.pdf, for example
+// Quartalsbericht2019Q1_10332_09052019.pdf. The account is read
+// from the file name only; nothing the browser sends can choose a
+// destination. An account exists when its folder under reports/ does. A file
+// with a bad name or an unknown account is rejected and never moved.
 //
 // The batch contract (prefixes, manifest and result shape, limits) mirrors
 // src/lib/uploadBatch.ts — keep the two in sync.
@@ -23,22 +30,34 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 
-const LANDING_PREFIX = "general-documents/incoming/";
+const KINDS = {
+  general: {
+    landing: "general-documents/incoming/",
+    history: "general-documents/history/",
+  },
+  personalized: {
+    landing: "personalized-documents/incoming/",
+    history: "personalized-documents/history/",
+  },
+};
 const DESTINATION_PREFIX = "General//"; // the double slash is the real prefix
-const HISTORY_PREFIX = "general-documents/history/";
+const ACCOUNT_ROOT_PREFIX = "reports/"; // account folders: reports/<accountId>/
+const PERSONALIZED_NAME_RE = /^([\p{L}\p{N}-]+)_([A-Za-z0-9][A-Za-z0-9_-]*)_(\d+)\.pdf$/iu;
 const MANIFEST_FILENAME = "manifest.json";
 const RESULT_FILENAME = "result.json";
 const MAX_BATCH_FILES = 500;
 const DEFAULT_MAX_FILE_BYTES = 1024 * 1024;
-const MANIFEST_KEY_RE = /^general-documents\/incoming\/([A-Za-z0-9_-]{1,80})\/manifest\.json$/;
+const MANIFEST_KEY_RE =
+  /^(general|personalized)-documents\/incoming\/([A-Za-z0-9_-]{1,80})\/manifest\.json$/;
 const FILE_CONCURRENCY = 8;
-/* Lock object; inside the landing folder so the lifecycle rule cleans up
-   its old versions. */
-const LOCK_KEY = `${LANDING_PREFIX}.router-lock`;
+/* Lock object, shared by both kinds; inside a landing folder so the
+   lifecycle rule cleans up its old versions. */
+const LOCK_KEY = `${KINDS.general.landing}.router-lock`;
 /* How long a batch waits for another batch to finish before giving up (the
    invocation then fails and S3 retries it). */
 const LOCK_WAIT_MS = 150_000;
@@ -70,6 +89,8 @@ const PRECHECK_REASONS = new Set([
   "too_large",
   "empty",
   "invalid_name",
+  "bad_name_pattern",
+  "unknown_account",
   "duplicate_in_batch",
   "duplicate",
   "not_found",
@@ -181,11 +202,33 @@ export function createHandler({
     return end.toString("latin1").includes("%%EOF");
   }
 
-  async function writeResult(batchId, result) {
+  /* Where a file goes, decided from its name alone. */
+  function destinationOf(kind, name) {
+    if (kind === "general") return { destKey: `${DESTINATION_PREFIX}${name}` };
+    const match = PERSONALIZED_NAME_RE.exec(name);
+    if (!match) return { reason: "bad_name_pattern" };
+    const account = match[2];
+    return { account, destKey: `${ACCOUNT_ROOT_PREFIX}${account}/${name}` };
+  }
+
+  /* An account exists when its folder holds at least one object (a folder
+     created empty in the console counts: it is an object of its own). */
+  async function accountExists(account) {
+    const res = await s3.send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: `${ACCOUNT_ROOT_PREFIX}${account}/`,
+        MaxKeys: 1,
+      }),
+    );
+    return (res.KeyCount ?? res.Contents?.length ?? 0) > 0;
+  }
+
+  async function writeResult(kind, batchId, result) {
     await s3.send(
       new PutObjectCommand({
         Bucket: bucket,
-        Key: `${LANDING_PREFIX}${batchId}/${RESULT_FILENAME}`,
+        Key: `${KINDS[kind].landing}${batchId}/${RESULT_FILENAME}`,
         Body: JSON.stringify(result),
         ContentType: "application/json",
         CacheControl: "no-store",
@@ -195,12 +238,12 @@ export function createHandler({
 
   /* The permanent record of the batch. Running a batch again replaces its
      record. A failure here is logged but does not undo the routing. */
-  async function writeHistory(result, uploader, manifest) {
+  async function writeHistory(kind, result, uploader, manifest) {
     const sizes = new Map((manifest?.files ?? []).map((f) => [f.name, f.size]));
     const record = {
       version: 1,
       batchId: result.batchId,
-      kind: "general",
+      kind,
       mode: result.mode,
       status: result.status,
       ...(result.error ? { error: result.error } : {}),
@@ -217,7 +260,7 @@ export function createHandler({
       await s3.send(
         new PutObjectCommand({
           Bucket: bucket,
-          Key: `${HISTORY_PREFIX}${result.batchId}.json`,
+          Key: `${KINDS[kind].history}${result.batchId}.json`,
           Body: JSON.stringify(record),
           ContentType: "application/json",
         }),
@@ -228,10 +271,10 @@ export function createHandler({
   }
 
   /* Returns an error text when the manifest cannot be used at all. */
-  function validateManifest(manifest, batchId) {
+  function validateManifest(manifest, batchId, kind) {
     if (!manifest || typeof manifest !== "object") return "manifest is not a JSON object";
     if (manifest.batchId !== batchId) return "manifest batchId does not match its folder";
-    if (manifest.kind !== "general") return "manifest kind must be \"general\"";
+    if (manifest.kind !== kind) return `manifest kind must be "${kind}" in this folder`;
     if (manifest.mode !== "new" && manifest.mode !== "replace") return "manifest mode must be \"new\" or \"replace\"";
     if (!Array.isArray(manifest.files) || manifest.files.length === 0) return "manifest lists no files";
     if (manifest.files.length > MAX_BATCH_FILES) return `manifest lists more than ${MAX_BATCH_FILES} files`;
@@ -241,15 +284,21 @@ export function createHandler({
     return null;
   }
 
-  async function processBatch(batchId, origin) {
-    const landing = `${LANDING_PREFIX}${batchId}/`;
+  async function processBatch(kind, batchId, origin) {
+    const landing = `${KINDS[kind].landing}${batchId}/`;
+    /* One lookup per account and batch. */
+    const accounts = new Map();
+    const knownAccount = (account) => {
+      if (!accounts.has(account)) accounts.set(account, accountExists(account));
+      return accounts.get(account);
+    };
     let mode = "new";
     let uploader = null;
     let manifest = null;
 
     /* One audit line per action, with who uploaded the batch. */
     const audit = (action, detail = {}) =>
-      console.log(JSON.stringify({ audit: true, action, batchId, mode, uploader, origin, ...detail }));
+      console.log(JSON.stringify({ audit: true, action, kind, batchId, mode, uploader, origin, ...detail }));
 
     const finish = async (status, files, error) => {
       const result = {
@@ -261,8 +310,8 @@ export function createHandler({
         ...(error ? { error } : {}),
         files,
       };
-      await writeResult(batchId, result);
-      await writeHistory(result, uploader, manifest);
+      await writeResult(kind, batchId, result);
+      await writeHistory(kind, result, uploader, manifest);
       audit("batch_" + status, {
         routed: files.filter((f) => f.status === "routed").length,
         rejected: files.filter((f) => f.status === "rejected").length,
@@ -280,7 +329,7 @@ export function createHandler({
       return finish("failed", [], `manifest could not be read: ${err?.name ?? "error"}`);
     }
 
-    const invalid = validateManifest(manifest, batchId);
+    const invalid = validateManifest(manifest, batchId, kind);
     if (invalid) {
       manifest = null; // nothing in it can be relied on for the history
       return finish("failed", [], invalid);
@@ -300,7 +349,8 @@ export function createHandler({
       if (!isValidName(name)) return state.set(name, { invalid: true });
       const source = await head(`${landing}${name}`);
       if (source) return state.set(name, { source });
-      const dest = await head(`${DESTINATION_PREFIX}${name}`);
+      const { destKey } = destinationOf(kind, name);
+      const dest = destKey ? await head(destKey) : null;
       state.set(name, { alreadyRouted: dest?.Metadata?.["batch-id"] === batchId });
     });
 
@@ -319,22 +369,25 @@ export function createHandler({
 
     /* Pass 2: re-check and route each file. */
     const files = await inParallel(names, async (name) => {
-      const reject = (reason, extra = {}) => {
-        audit("rejected", { file: name, reason, ...extra });
-        return { name, status: "rejected", reason };
-      };
       const { invalid: badName, source, alreadyRouted } = state.get(name);
+      const { destKey, account, reason: nameProblem } = badName ? {} : destinationOf(kind, name);
+      const withAccount = account ? { account } : {};
+      const reject = (reason, extra = {}) => {
+        audit("rejected", { file: name, reason, ...withAccount, ...extra });
+        return { name, status: "rejected", reason, ...withAccount };
+      };
       if (badName) return reject("invalid_name");
       if (alreadyRouted) {
-        audit("skipped_already_routed", { file: name });
-        return { name, status: "routed" };
+        audit("skipped_already_routed", { file: name, ...withAccount });
+        return { name, status: "routed", ...withAccount };
       }
+      if (nameProblem) return reject(nameProblem);
 
       try {
         const sourceKey = `${landing}${name}`;
-        const destKey = `${DESTINATION_PREFIX}${name}`;
         const size = source.ContentLength ?? 0;
 
+        if (account && !(await knownAccount(account))) return reject("unknown_account");
         if (!name.toLowerCase().endsWith(".pdf")) return reject("not_pdf");
         if (size > maxFileBytes) return reject("too_large", { size });
         if (!(await isRealPdf(sourceKey, size))) return reject("not_pdf");
@@ -357,10 +410,12 @@ export function createHandler({
         await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: sourceKey }));
         audit(mode === "replace" ? "replaced" : "routed", {
           file: name,
+          destination: destKey,
+          ...withAccount,
           size,
           ...(existing?.VersionId ? { previousVersionId: existing.VersionId } : {}),
         });
-        return { name, status: "routed" };
+        return { name, status: "routed", ...withAccount };
       } catch (err) {
         console.error(`Routing failed for ${name}`, err);
         return reject("error", { error: err?.name ?? "error" });
@@ -386,9 +441,10 @@ export function createHandler({
         principalId: record.userIdentity?.principalId ?? null,
         sourceIp: record.requestParameters?.sourceIPAddress ?? null,
       };
-      await acquireLock(match[1]);
+      const [, kind, batchId] = match;
+      await acquireLock(batchId);
       try {
-        results.push(await processBatch(match[1], origin));
+        results.push(await processBatch(kind, batchId, origin));
       } finally {
         await releaseLock();
       }

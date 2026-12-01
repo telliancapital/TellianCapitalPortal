@@ -6,11 +6,14 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
+  ACCOUNT_ROOT_PREFIX,
+  BATCH_KINDS,
   GENERAL_DESTINATION_PREFIX,
-  GENERAL_HISTORY_PREFIX,
+  KIND_PREFIXES,
   RESULT_FILENAME,
   batchPrefix,
   type BatchHistoryRecord,
+  type BatchKind,
   type BatchResult,
 } from "@/lib/uploadBatch";
 
@@ -72,26 +75,66 @@ export async function getUploadSession(): Promise<UploadSession> {
   return cached;
 }
 
-/* File names already in the general documents folder. */
-export async function listGeneralFileNames(): Promise<Set<string>> {
+/* File names (not contents) directly under a prefix. */
+async function listNames(prefix: string): Promise<Set<string>> {
   const { client, bucket } = await getUploadSession();
   const names = new Set<string>();
   let token: string | undefined;
   do {
     const page = await client.send(
-      new ListObjectsV2Command({
-        Bucket: bucket,
-        Prefix: GENERAL_DESTINATION_PREFIX,
-        ContinuationToken: token,
-      }),
+      new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
     );
     for (const o of page.Contents ?? []) {
-      const name = o.Key?.slice(GENERAL_DESTINATION_PREFIX.length);
+      const name = o.Key?.slice(prefix.length);
       if (name && !name.endsWith("/")) names.add(name);
     }
     token = page.IsTruncated ? page.NextContinuationToken : undefined;
   } while (token);
   return names;
+}
+
+/* File names already in the general documents folder. */
+export function listGeneralFileNames(): Promise<Set<string>> {
+  return listNames(GENERAL_DESTINATION_PREFIX);
+}
+
+/* IDs of all accounts: an account exists when it has a folder. */
+export async function listAccountIds(): Promise<Set<string>> {
+  const { client, bucket } = await getUploadSession();
+  const ids = new Set<string>();
+  let token: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: ACCOUNT_ROOT_PREFIX,
+        Delimiter: "/",
+        ContinuationToken: token,
+      }),
+    );
+    for (const p of page.CommonPrefixes ?? []) {
+      const id = p.Prefix?.slice(ACCOUNT_ROOT_PREFIX.length, -1);
+      if (id) ids.add(id);
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return ids;
+}
+
+/* For each given account, the file names in its folder. */
+export async function listAccountFileNames(
+  accountIds: string[],
+): Promise<Map<string, Set<string>>> {
+  const result = new Map<string, Set<string>>();
+  let next = 0;
+  const worker = async () => {
+    while (next < accountIds.length) {
+      const id = accountIds[next++];
+      result.set(id, await listNames(`${ACCOUNT_ROOT_PREFIX}${id}/`));
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return result;
 }
 
 /* PUT through a presigned URL, because XMLHttpRequest reports upload
@@ -128,13 +171,16 @@ export async function putObject(
 }
 
 /* The batch's result.json, or null while the Lambda has not written it. */
-export async function readBatchResult(batchId: string): Promise<BatchResult | null> {
+export async function readBatchResult(
+  kind: BatchKind,
+  batchId: string,
+): Promise<BatchResult | null> {
   const { client, bucket } = await getUploadSession();
   try {
     const res = await client.send(
       new GetObjectCommand({
         Bucket: bucket,
-        Key: `${batchPrefix(batchId)}${RESULT_FILENAME}`,
+        Key: `${batchPrefix(kind, batchId)}${RESULT_FILENAME}`,
         // Never a cached "not there yet".
         ResponseCacheControl: "no-store",
       }),
@@ -150,33 +196,45 @@ export async function readBatchResult(batchId: string): Promise<BatchResult | nu
   }
 }
 
-/* IDs of every batch in the history, newest first. Batch IDs start with
-   their timestamp, so sorting the names sorts by date. */
-export async function listHistoryBatchIds(): Promise<string[]> {
-  const { client, bucket } = await getUploadSession();
-  const ids: string[] = [];
-  let token: string | undefined;
-  do {
-    const page = await client.send(
-      new ListObjectsV2Command({
-        Bucket: bucket,
-        Prefix: GENERAL_HISTORY_PREFIX,
-        ContinuationToken: token,
-      }),
-    );
-    for (const o of page.Contents ?? []) {
-      const name = o.Key?.slice(GENERAL_HISTORY_PREFIX.length) ?? "";
-      if (name.endsWith(".json") && !name.includes("/")) ids.push(name.slice(0, -5));
-    }
-    token = page.IsTruncated ? page.NextContinuationToken : undefined;
-  } while (token);
-  return ids.sort().reverse();
+export interface HistoryEntry {
+  kind: BatchKind;
+  batchId: string;
 }
 
-export async function readHistoryRecord(batchId: string): Promise<BatchHistoryRecord> {
+/* Every batch in the history, general and personalized, newest first. Batch
+   IDs start with their timestamp, so sorting them sorts by date. */
+export async function listHistoryEntries(): Promise<HistoryEntry[]> {
+  const { client, bucket } = await getUploadSession();
+  const perKind = await Promise.all(
+    BATCH_KINDS.map(async (kind) => {
+      const prefix = KIND_PREFIXES[kind].history;
+      const entries: HistoryEntry[] = [];
+      let token: string | undefined;
+      do {
+        const page = await client.send(
+          new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
+        );
+        for (const o of page.Contents ?? []) {
+          const name = o.Key?.slice(prefix.length) ?? "";
+          if (name.endsWith(".json") && !name.includes("/")) {
+            entries.push({ kind, batchId: name.slice(0, -5) });
+          }
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token);
+      return entries;
+    }),
+  );
+  return perKind.flat().sort((a, b) => (a.batchId < b.batchId ? 1 : a.batchId > b.batchId ? -1 : 0));
+}
+
+export async function readHistoryRecord(entry: HistoryEntry): Promise<BatchHistoryRecord> {
   const { client, bucket } = await getUploadSession();
   const res = await client.send(
-    new GetObjectCommand({ Bucket: bucket, Key: `${GENERAL_HISTORY_PREFIX}${batchId}.json` }),
+    new GetObjectCommand({
+      Bucket: bucket,
+      Key: `${KIND_PREFIXES[entry.kind].history}${entry.batchId}.json`,
+    }),
   );
   return JSON.parse((await res.Body?.transformToString()) ?? "") as BatchHistoryRecord;
 }
