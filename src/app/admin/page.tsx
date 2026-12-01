@@ -19,7 +19,7 @@ import type { ActivationState } from "@/lib/activation";
    through the existing /api/admin/* routes (Cognito).
    ═══════════════════════════════════════════════════════════ */
 
-const ROLES = ["Admin", "User", "InternalEmployee"] as const;
+const ROLES = ["Admin", "User", "InternalEmployee", "FileManager"] as const;
 type Role = (typeof ROLES)[number];
 type T = ReturnType<typeof useI18n>["t"];
 
@@ -88,7 +88,7 @@ function getRole(u: AdminUser): Role {
 
 function getDisplayId(u: AdminUser): string {
   const role = getRole(u);
-  if (role === "Admin" || role === "InternalEmployee") {
+  if (role === "Admin" || role === "InternalEmployee" || role === "FileManager") {
     return u.email ?? "—";
   }
   return u.username;
@@ -133,6 +133,8 @@ function roleLabel(role: Role, t: T): string {
       return t("admin.role.Admin");
     case "InternalEmployee":
       return t("admin.role.InternalEmployee");
+    case "FileManager":
+      return t("admin.role.FileManager");
     default:
       return t("admin.role.User");
   }
@@ -660,7 +662,7 @@ function AdminContent() {
       isSelf,
       canManage: canManageUsers,
       canImpersonate: canImpersonateUsers,
-      canImpersonateRow: canImpersonateUsers && !isSelf && u.enabled && role !== "Admin",
+      canImpersonateRow: canImpersonateUsers && !isSelf && u.enabled && role !== "Admin" && role !== "FileManager",
       canResendRow:
         canManageUsers && role === "User" && u.enabled && u.activation?.stage !== "completed",
       selectable: canManageUsers,
@@ -1607,7 +1609,7 @@ function CreateUserModal({
     | null
   >(null);
 
-  const isStaff = role === "Admin" || role === "InternalEmployee";
+  const isStaff = role === "Admin" || role === "InternalEmployee" || role === "FileManager";
   const rmCandidates = users.filter(
     (u) => u.groups.includes("Admin") || u.groups.includes("InternalEmployee"),
   );

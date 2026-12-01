@@ -217,6 +217,14 @@ const translations = {
     de: "Benutzerverwaltung",
     en: "User Management",
   },
+  "portal.nav.fileUpload": { de: "Datei-Upload", en: "File Upload" },
+
+  // File upload page
+  "upload.headline": { de: "Datei-Upload.", en: "File Upload." },
+  "upload.placeholder": {
+    de: "Der Datei-Upload wird hier in Kürze verfügbar sein.",
+    en: "File upload will be available here soon.",
+  },
 
   // Admin page
   "admin.headline": { de: "Benutzerverwaltung.", en: "User Management." },
@@ -306,6 +314,7 @@ const translations = {
   "admin.role.Admin": { de: "Administrator", en: "Administrator" },
   "admin.role.User": { de: "Mandant", en: "Client" },
   "admin.role.InternalEmployee": { de: "Interner Mitarbeiter", en: "Internal Employee" },
+  "admin.role.FileManager": { de: "Dateimanager", en: "File Manager" },
   "admin.action.disable": { de: "Deaktivieren", en: "Deactivate" },
   "admin.action.enable": { de: "Aktivieren", en: "Activate" },
   "admin.action.changeRole": { de: "Rolle ändern", en: "Change role" },

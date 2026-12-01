@@ -29,7 +29,8 @@ export function assertRoleForMode(
   const groups = decodeGroups(idToken);
   const isStaff =
     groups.includes(COGNITO_GROUPS.ADMIN) ||
-    groups.includes(COGNITO_GROUPS.INTERNAL);
+    groups.includes(COGNITO_GROUPS.INTERNAL) ||
+    groups.includes(COGNITO_GROUPS.FILE_MANAGER);
 
   if (mode === "customer") {
     if (isStaff) {

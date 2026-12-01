@@ -48,6 +48,7 @@ const ID_LENGTH = 10;
 const STAFF_ID_PREFIX: Record<string, string> = {
   [COGNITO_GROUPS.ADMIN]: "ADM-",
   [COGNITO_GROUPS.INTERNAL]: "EMP-",
+  [COGNITO_GROUPS.FILE_MANAGER]: "FMG-",
 };
 
 function generateStaffUsername(role: string): string {
@@ -78,7 +79,11 @@ function generateTempPassword(): string {
 }
 
 function isStaffRole(role: string): boolean {
-  return role === COGNITO_GROUPS.ADMIN || role === COGNITO_GROUPS.INTERNAL;
+  return (
+    role === COGNITO_GROUPS.ADMIN ||
+    role === COGNITO_GROUPS.INTERNAL ||
+    role === COGNITO_GROUPS.FILE_MANAGER
+  );
 }
 
 export async function POST(request: Request) {

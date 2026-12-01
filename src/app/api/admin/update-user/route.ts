@@ -23,7 +23,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^[0-9+()\-.\s]{7,32}$/;
 
 function isStaffRole(role: string): boolean {
-  return role === COGNITO_GROUPS.ADMIN || role === COGNITO_GROUPS.INTERNAL;
+  return (
+    role === COGNITO_GROUPS.ADMIN ||
+    role === COGNITO_GROUPS.INTERNAL ||
+    role === COGNITO_GROUPS.FILE_MANAGER
+  );
 }
 
 export async function POST(request: Request) {
