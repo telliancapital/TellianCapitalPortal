@@ -4,7 +4,7 @@
 
 export const MAX_BATCH_FILES = 500;
 /* Per-file cap, general and personalized (confirmed by the client). */
-export const MAX_GENERAL_FILE_BYTES = 1024 * 1024;
+export const MAX_GENERAL_FILE_BYTES = 10 * 1024 * 1024;
 
 /* "general": one shared folder every client sees.
    "personalized": each file goes to the folder of the account in its name. */
@@ -28,7 +28,8 @@ export const KIND_PREFIXES: Record<BatchKind, { landing: string; history: string
 /* General documents clients see. The double slash is the actual key prefix. */
 export const GENERAL_DESTINATION_PREFIX = "General//";
 /* Account folders: <root><accountId>/<filename>. A client only ever sees
-   their own. An account exists when its folder does. */
+   their own. An account is known when its folder exists or the portal has
+   a user with that ID. */
 export const ACCOUNT_ROOT_PREFIX = "reports/";
 export const MANIFEST_FILENAME = "manifest.json";
 export const RESULT_FILENAME = "result.json";
@@ -66,7 +67,7 @@ export type ResultReason =
   | "incomplete_batch" // another file of the batch is missing; nothing is routed
   | "invalid_name"
   | "bad_name_pattern" // personalized: not <label>_<accountId>_<number>.pdf
-  | "unknown_account" // personalized: the account has no folder
+  | "unknown_account" // personalized: no folder and no portal user
   | "not_pdf"
   | "too_large"
   | "duplicate" // mode "new": a file with this name already exists

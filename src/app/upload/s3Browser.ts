@@ -165,7 +165,8 @@ export async function putObject(
         : reject(new Error(`Upload failed (${xhr.status})`));
     xhr.onerror = () => reject(new Error("Network error"));
     xhr.ontimeout = () => reject(new Error("Timed out"));
-    xhr.timeout = 120_000;
+    // Long enough for a 10 MB file on a slow line.
+    xhr.timeout = 600_000;
     xhr.send(body);
   });
 }

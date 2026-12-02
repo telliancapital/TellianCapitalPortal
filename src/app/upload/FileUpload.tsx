@@ -16,7 +16,6 @@ import {
   precheckFile,
   type BatchKind,
   type BatchManifest,
-  type BatchMode,
   type BatchResult,
   type PrecheckReason,
 } from "@/lib/uploadBatch";
@@ -39,6 +38,8 @@ import {
   type ReportRow,
   type T,
   type Tone,
+  fetchPortalUsers,
+  useClientNames,
 } from "./uploadUi";
 
 /* ═══════════════════════════════════════════════════════════
@@ -151,7 +152,6 @@ export function FileUpload() {
 
 function Uploader() {
   const { t } = useI18n();
-  const [mode, setMode] = useState<BatchMode>("new");
   const [step, setStep] = useState<Step>("select");
   const [items, setItems] = useState<Item[]>([]);
   const [kind, setKind] = useState<BatchKind>("general");
@@ -206,7 +206,7 @@ function Uploader() {
   }
 
   /* Step 1 → 2: type, size and duplicate checks; for personalized files
-     also the name pattern and whether the account exists. */
+     also the name pattern and whether the account is known. */
   async function handleFiles(list: FileList | null) {
     const files = Array.from(list ?? []);
     if (files.length === 0 || checking) return;
@@ -224,10 +224,13 @@ function Uploader() {
 
       // What already exists: general names, or accounts and their names.
       const general = personalized ? new Set<string>() : await listGeneralFileNames();
-      const accounts = personalized ? await listAccountIds() : new Set<string>();
-      const byAccount = await listAccountFileNames([
-        ...new Set(files.flatMap((f) => accountOf(f) ?? []).filter((id) => accounts.has(id))),
-      ]);
+      // An account is known when it has a folder or a portal user; a user
+      // without a folder gets one with the first file.
+      const folders = personalized ? await listAccountIds() : new Set<string>();
+      const named = [...new Set(files.flatMap((f) => accountOf(f) ?? []))];
+      const users = await fetchPortalUsers(named.filter((id) => !folders.has(id)));
+      const accounts = new Set([...folders, ...users]);
+      const byAccount = await listAccountFileNames(named.filter((id) => folders.has(id)));
       const reasons = await Promise.all(files.map(precheckFile));
 
       const seen = new Set<string>();
@@ -242,8 +245,7 @@ function Uploader() {
           // Per account for personalized files: the name carries the account.
           const existing = account ? (byAccount.get(account) ?? new Set<string>()) : general;
           if (seen.has(file.name)) reason = "duplicate_in_batch";
-          else if (mode === "new" && existing.has(file.name)) reason = "duplicate";
-          else if (mode === "replace" && !existing.has(file.name)) reason = "not_found";
+          else if (existing.has(file.name)) reason = "duplicate";
         }
         seen.add(file.name);
         return {
@@ -336,7 +338,8 @@ function Uploader() {
         version: 1,
         batchId: batchRef.current,
         kind,
-        mode,
+        // Uploads only ever add files; existing ones are never replaced.
+        mode: "new",
         uploadedBy: { username: session.username, sub: session.sub, email: session.email },
         createdAt: new Date().toISOString(),
         files: itemsRef.current
@@ -381,10 +384,13 @@ function Uploader() {
 
   const valid = items.filter((it) => !it.reason);
   const rejected = items.filter((it) => it.reason);
+  const clientNameOf = useClientNames(
+    kind === "personalized" && step === "summary" ? items.map((it) => it.account) : [],
+  );
 
   return (
     <div style={{ marginTop: 32 }}>
-      {/* ── KIND + ACTION ── */}
+      {/* ── KIND ── */}
       <div className="flex flex-wrap" style={{ gap: 32 }}>
         <Segmented
           label={t("upload.kind.label")}
@@ -396,25 +402,10 @@ function Uploader() {
             { value: "personalized", label: t("upload.kind.personalized") },
           ]}
         />
-        <Segmented
-          label={t("upload.mode.label")}
-          value={mode}
-          disabled={step !== "select" || checking}
-          onChange={(v) => setMode(v as BatchMode)}
-          options={[
-            { value: "new", label: t("upload.mode.new") },
-            { value: "replace", label: t("upload.mode.replace") },
-          ]}
-        />
       </div>
       {kind === "personalized" && (
         <p style={{ fontFamily: sans, fontSize: 13, color: C.stoneText, margin: "12px 0 0 0", lineHeight: 1.5 }}>
           {t("upload.kind.personalizedHint")}
-        </p>
-      )}
-      {mode === "replace" && (
-        <p style={{ fontFamily: sans, fontSize: 13, color: C.warning, margin: "12px 0 0 0", lineHeight: 1.5 }}>
-          {t("upload.mode.replaceHint")}
         </p>
       )}
 
@@ -530,6 +521,7 @@ function Uploader() {
               key: it.id,
               name: it.file.name,
               account: kind === "personalized" ? (it.account ?? "—") : undefined,
+              client: kind === "personalized" ? clientNameOf(it.account) : undefined,
               size: it.file.size,
               tone: it.reason ? "error" : "success",
               status: it.reason ? t("upload.status.rejected") : t("upload.status.valid"),
@@ -548,9 +540,7 @@ function Uploader() {
               onClick={startUpload}
               style={primaryBtn(valid.length === 0)}
             >
-              {t(mode === "replace" ? "upload.summary.confirmReplace" : "upload.summary.confirm", {
-                n: valid.length,
-              })}
+              {t("upload.summary.confirm", { n: valid.length })}
             </button>
             <button type="button" onClick={reset} style={ghostBtn}>
               {t("upload.cancel")}
@@ -606,7 +596,7 @@ function Uploader() {
   );
 }
 
-/* ── Segmented choice (document type, action) ── */
+/* ── Segmented choice (document type) ── */
 function Segmented({
   label,
   value,

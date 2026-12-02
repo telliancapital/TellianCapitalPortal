@@ -9,8 +9,10 @@
 // Personalized files are named <label>_<accountId>_<number>.pdf, for example
 // Quartalsbericht2019Q1_10332_09052019.pdf. The account is read
 // from the file name only; nothing the browser sends can choose a
-// destination. An account exists when its folder under reports/ does. A file
-// with a bad name or an unknown account is rejected and never moved.
+// destination. An account is known when its folder under reports/ exists, or
+// when the portal (Cognito) has a user with that ID; for such a user the
+// folder comes into being with the first file. A file with a bad name or an
+// unknown account is rejected and never moved.
 //
 // The batch contract (prefixes, manifest and result shape, limits) mirrors
 // src/lib/uploadBatch.ts — keep the two in sync.
@@ -25,6 +27,10 @@
 // batch is processed. The lock alone is enough, so the guarantee also holds
 // where the AWS account cannot reserve concurrency.
 
+import {
+  AdminGetUserCommand,
+  CognitoIdentityProviderClient,
+} from "@aws-sdk/client-cognito-identity-provider";
 import {
   CopyObjectCommand,
   DeleteObjectCommand,
@@ -51,7 +57,7 @@ const PERSONALIZED_NAME_RE = /^([\p{L}\p{N}-]+)_([A-Za-z0-9][A-Za-z0-9_-]*)_(\d+
 const MANIFEST_FILENAME = "manifest.json";
 const RESULT_FILENAME = "result.json";
 const MAX_BATCH_FILES = 500;
-const DEFAULT_MAX_FILE_BYTES = 1024 * 1024;
+const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MANIFEST_KEY_RE =
   /^(general|personalized)-documents\/incoming\/([A-Za-z0-9_-]{1,80})\/manifest\.json$/;
 const FILE_CONCURRENCY = 8;
@@ -122,6 +128,8 @@ export function createHandler({
   s3,
   bucket,
   maxFileBytes = DEFAULT_MAX_FILE_BYTES,
+  /* (accountId) => whether the portal has a user with that ID. */
+  portalUserExists = async () => false,
   lockWaitMs = LOCK_WAIT_MS,
   lockPollMs = LOCK_POLL_MS,
   lockStaleMs = LOCK_STALE_MS,
@@ -211,9 +219,9 @@ export function createHandler({
     return { account, destKey: `${ACCOUNT_ROOT_PREFIX}${account}/${name}` };
   }
 
-  /* An account exists when its folder holds at least one object (a folder
+  /* An account's folder exists when it holds at least one object (a folder
      created empty in the console counts: it is an object of its own). */
-  async function accountExists(account) {
+  async function accountFolderExists(account) {
     const res = await s3.send(
       new ListObjectsV2Command({
         Bucket: bucket,
@@ -222,6 +230,12 @@ export function createHandler({
       }),
     );
     return (res.KeyCount ?? res.Contents?.length ?? 0) > 0;
+  }
+
+  /* Known: the folder exists, or the portal has a user with this ID (whose
+     folder then starts with this upload). */
+  async function accountExists(account) {
+    return (await accountFolderExists(account)) || (await portalUserExists(account));
   }
 
   async function writeResult(kind, batchId, result) {
@@ -467,6 +481,22 @@ async function inParallel(list, fn) {
   return out;
 }
 
+/* Looks the account up as a username in the portal's user pool. */
+function cognitoUserLookup(userPoolId) {
+  if (!userPoolId) return undefined;
+  // The pool ID starts with its region: eu-central-2_AbCdEf.
+  const cognito = new CognitoIdentityProviderClient({ region: userPoolId.split("_")[0] });
+  return async (account) => {
+    try {
+      await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: account }));
+      return true;
+    } catch (err) {
+      if (err?.name === "UserNotFoundException") return false;
+      throw err;
+    }
+  };
+}
+
 let _handler = null;
 
 export async function handler(event) {
@@ -474,6 +504,7 @@ export async function handler(event) {
     s3: new S3Client({}),
     bucket: process.env.UPLOAD_BUCKET,
     maxFileBytes: Number(process.env.MAX_FILE_BYTES) || DEFAULT_MAX_FILE_BYTES,
+    portalUserExists: cognitoUserLookup(process.env.USER_POOL_ID),
   });
   return _handler(event);
 }

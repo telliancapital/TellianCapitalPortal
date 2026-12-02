@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { C, LABEL, sans, serif } from "@/lib/tokens";
 import { DURATION } from "@/lib/motion";
@@ -26,6 +27,50 @@ export function formatBytes(bytes: number): string {
 
 export function reasonLabel(reason: PrecheckReason | ResultReason | undefined, t: T): string {
   return reason ? t(`upload.reason.${reason}`) : "";
+}
+
+/* Client names per account ID, kept for the page's lifetime (null: no name). */
+const clientNames = new Map<string, string | null>();
+
+/* Which of the accounts have a portal user, asked fresh each time; their
+   names go into the cache above. */
+export async function fetchPortalUsers(accountIds: string[]): Promise<Set<string>> {
+  if (accountIds.length === 0) return new Set();
+  const res = await fetch("/api/upload/account-names", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accountIds }),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Account lookup failed: HTTP ${res.status}`);
+  const { names, users } = (await res.json()) as { names: Record<string, string>; users: string[] };
+  for (const id of accountIds) clientNames.set(id, names[id] ?? null);
+  return new Set(users);
+}
+
+/* Looks up the client names of the given accounts; the returned function
+   gives "—" until a name is known, and for accounts without one. */
+export function useClientNames(
+  accounts: (string | null | undefined)[],
+): (account: string | null | undefined) => string {
+  const key = [...new Set(accounts.filter((a): a is string => !!a))].sort().join("\n");
+  const [, setLoaded] = useState(0);
+
+  useEffect(() => {
+    const missing = key ? key.split("\n").filter((id) => !clientNames.has(id)) : [];
+    if (missing.length === 0) return;
+    let alive = true;
+    fetchPortalUsers(missing)
+      .then(() => {
+        if (alive) setLoaded((n) => n + 1);
+      })
+      .catch((err) => console.warn("Loading client names failed", err));
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+
+  return (account) => (account && clientNames.get(account)) || "—";
 }
 
 export const primaryBtn = (disabled = false): React.CSSProperties => ({
@@ -91,6 +136,8 @@ export interface TableRow {
   name: string;
   /* Shown as its own column as soon as one row has it (personalized). */
   account?: string;
+  /* Personalized: the client the account belongs to. */
+  client?: string;
   size?: number;
   tone: Tone;
   status: string;
@@ -102,6 +149,7 @@ export interface TableRow {
 export function FileTable({ rows, t }: { rows: TableRow[]; t: T }) {
   const showSize = rows.some((r) => r.size !== undefined);
   const showAccount = rows.some((r) => r.account !== undefined);
+  const showClient = rows.some((r) => r.client !== undefined);
   return (
     <div style={{ overflowX: "auto", marginTop: 16, maxHeight: 520, overflowY: "auto", border: `1px solid ${C.line}` }}>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -109,6 +157,7 @@ export function FileTable({ rows, t }: { rows: TableRow[]; t: T }) {
           <tr>
             <th scope="col" style={headCell}>{t("upload.col.file")}</th>
             {showAccount && <th scope="col" style={headCell}>{t("upload.col.account")}</th>}
+            {showClient && <th scope="col" style={headCell}>{t("upload.col.client")}</th>}
             {showSize && <th scope="col" style={headCell}>{t("upload.col.size")}</th>}
             <th scope="col" style={headCell}>{t("upload.col.status")}</th>
             <th scope="col" style={headCell}>{t("upload.col.reason")}</th>
@@ -119,6 +168,7 @@ export function FileTable({ rows, t }: { rows: TableRow[]; t: T }) {
             <tr key={r.key}>
               <td style={{ ...cell, wordBreak: "break-all" }}>{r.name}</td>
               {showAccount && <td style={{ ...cell, wordBreak: "break-all" }}>{r.account ?? "—"}</td>}
+              {showClient && <td style={cell}>{r.client ?? "—"}</td>}
               {showSize && (
                 <td style={{ ...cell, whiteSpace: "nowrap", color: C.stoneText }}>
                   {r.size !== undefined ? formatBytes(r.size) : ""}
@@ -164,18 +214,19 @@ export function Report({
   onSecondary: () => void;
 }) {
   const routed = rows.filter((r) => r.status === "routed").length;
+  const clientNameOf = useClientNames(personalized ? rows.map((r) => r.account) : []);
 
   function exportCsv() {
     const csv = toCsv([
       [
         t("upload.col.file"),
-        ...(personalized ? [t("upload.col.account")] : []),
+        ...(personalized ? [t("upload.col.account"), t("upload.col.client")] : []),
         t("upload.col.status"),
         t("upload.col.reason"),
       ],
       ...rows.map((r) => [
         r.name,
-        ...(personalized ? [r.account ?? ""] : []),
+        ...(personalized ? [r.account ?? "", r.account ? clientNameOf(r.account) : ""] : []),
         t(r.status === "routed" ? "upload.status.routed" : "upload.status.rejected"),
         reasonLabel(r.reason, t),
       ]),
@@ -213,6 +264,7 @@ export function Report({
           key: `${index}`,
           name: r.name,
           account: personalized ? (r.account ?? "—") : undefined,
+          client: personalized ? clientNameOf(r.account) : undefined,
           tone: r.status === "routed" ? "success" : "error",
           status: t(r.status === "routed" ? "upload.status.routed" : "upload.status.rejected"),
           detail: reasonLabel(r.reason, t),
