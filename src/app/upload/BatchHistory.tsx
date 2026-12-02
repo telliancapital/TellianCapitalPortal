@@ -3,14 +3,15 @@
 import { useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { C, sans } from "@/lib/tokens";
-import type { BatchHistoryRecord } from "@/lib/uploadBatch";
-import { listHistoryBatchIds, readHistoryRecord } from "./s3Browser";
+import { parsePersonalizedName, type BatchHistoryRecord } from "@/lib/uploadBatch";
+import { listHistoryEntries, readHistoryRecord, type HistoryEntry } from "./s3Browser";
 import { Report, cell, ghostBtn, headCell, type ReportRow, type T } from "./uploadUi";
 
 /* ═══════════════════════════════════════════════════════════
-   BATCH HISTORY — every processed batch, newest first. The
-   records are written by the routing Lambda to
-   general-documents/history/ and are read-only here.
+   BATCH HISTORY — every processed batch, general and
+   personalized, newest first. The records are written by the
+   routing Lambda to <kind>-documents/history/ and are
+   read-only here.
    ═══════════════════════════════════════════════════════════ */
 
 const PAGE_SIZE = 20;
@@ -18,8 +19,11 @@ const PAGE_SIZE = 20;
 /* A record, or "error" when it could not be read. */
 type Loaded = BatchHistoryRecord | "error";
 
+/* Batch IDs are unique per kind only in theory; keep the kind in the key. */
+const keyOf = (e: HistoryEntry) => `${e.kind}/${e.batchId}`;
+
 export interface BatchHistoryState {
-  ids: string[] | null;
+  entries: HistoryEntry[] | null;
   records: Record<string, Loaded>;
   page: number;
   loading: boolean;
@@ -29,7 +33,7 @@ export interface BatchHistoryState {
 }
 
 export function useBatchHistory(): BatchHistoryState {
-  const [ids, setIds] = useState<string[] | null>(null);
+  const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [records, setRecords] = useState<Record<string, Loaded>>({});
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -37,19 +41,19 @@ export function useBatchHistory(): BatchHistoryState {
   /* Only the latest request may write its answer. */
   const requestRef = useRef(0);
 
-  async function loadPage(all: string[], index: number, known: Record<string, Loaded>) {
+  async function loadPage(all: HistoryEntry[], index: number, known: Record<string, Loaded>) {
     const wanted = all
       .slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE)
-      .filter((id) => !known[id] || known[id] === "error");
+      .filter((e) => !known[keyOf(e)] || known[keyOf(e)] === "error");
     const loaded = await Promise.all(
-      wanted.map((id) =>
-        readHistoryRecord(id).catch((err): Loaded => {
-          console.error(`History record ${id} could not be read`, err);
+      wanted.map((e) =>
+        readHistoryRecord(e).catch((err): Loaded => {
+          console.error(`History record ${keyOf(e)} could not be read`, err);
           return "error";
         }),
       ),
     );
-    return Object.fromEntries(wanted.map((id, i) => [id, loaded[i]]));
+    return Object.fromEntries(wanted.map((e, i) => [keyOf(e), loaded[i]]));
   }
 
   async function run(work: () => Promise<void>) {
@@ -71,25 +75,25 @@ export function useBatchHistory(): BatchHistoryState {
   const load = () =>
     run(async () => {
       const request = requestRef.current;
-      const all = await listHistoryBatchIds();
+      const all = await listHistoryEntries();
       const first = await loadPage(all, 0, {});
       if (request !== requestRef.current) return;
-      setIds(all);
+      setEntries(all);
       setRecords(first);
       setPage(0);
     });
 
   const showPage = (index: number) =>
     run(async () => {
-      if (!ids) return;
+      if (!entries) return;
       const request = requestRef.current;
-      const more = await loadPage(ids, index, records);
+      const more = await loadPage(entries, index, records);
       if (request !== requestRef.current) return;
       setRecords((prev) => ({ ...prev, ...more }));
       setPage(index);
     });
 
-  return { ids, records, page, loading, failed, load, showPage };
+  return { entries, records, page, loading, failed, load, showPage };
 }
 
 /* 01.12.2026 14:05, in the viewer's time zone. */
@@ -104,6 +108,9 @@ function formatDate(iso: string | null): string {
 const uploaderName = (r: BatchHistoryRecord) =>
   r.uploadedBy?.email || r.uploadedBy?.username || "—";
 
+const kindLabel = (r: BatchHistoryRecord, t: T) =>
+  t(r.kind === "personalized" ? "upload.kind.personalized" : "upload.kind.general");
+
 const actionLabel = (r: BatchHistoryRecord, t: T) =>
   t(r.mode === "replace" ? "upload.mode.replace" : "upload.mode.new");
 
@@ -114,14 +121,22 @@ function counts(r: BatchHistoryRecord) {
 
 export function BatchHistory({ history }: { history: BatchHistoryState }) {
   const { t } = useI18n();
-  const [openId, setOpenId] = useState<string | null>(null);
-  const { ids, records, page, loading, failed } = history;
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const { entries, records, page, loading, failed } = history;
 
-  const open = openId ? records[openId] : null;
+  const open = openKey ? records[openKey] : null;
   if (open && open !== "error") {
+    const personalized = open.kind === "personalized";
     const rows: ReportRow[] = [
       ...open.files,
-      ...open.skipped.map((f): ReportRow => ({ name: f.name, status: "rejected", reason: f.reason })),
+      ...open.skipped.map(
+        (f): ReportRow => ({
+          name: f.name,
+          status: "rejected",
+          reason: f.reason,
+          account: personalized ? parsePersonalizedName(f.name)?.accountId : undefined,
+        }),
+      ),
     ];
     return (
       <div style={{ marginTop: 28 }}>
@@ -133,18 +148,19 @@ export function BatchHistory({ history }: { history: BatchHistoryState }) {
           meta={t("upload.history.meta", {
             date: formatDate(open.createdAt ?? open.processedAt),
             uploader: uploaderName(open),
-            action: actionLabel(open, t),
+            action: `${kindLabel(open, t)}, ${actionLabel(open, t)}`,
           })}
+          personalized={personalized}
           rows={rows}
           secondaryLabel={t("upload.history.back")}
-          onSecondary={() => setOpenId(null)}
+          onSecondary={() => setOpenKey(null)}
         />
       </div>
     );
   }
 
-  const pageIds = (ids ?? []).slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const totalPages = Math.max(1, Math.ceil((ids?.length ?? 0) / PAGE_SIZE));
+  const pageEntries = (entries ?? []).slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil((entries?.length ?? 0) / PAGE_SIZE));
 
   return (
     <div style={{ marginTop: 28 }}>
@@ -158,7 +174,7 @@ export function BatchHistory({ history }: { history: BatchHistoryState }) {
             ? t("upload.history.error")
             : loading
               ? t("upload.history.loading")
-              : ids && ids.length === 0
+              : entries && entries.length === 0
                 ? t("upload.history.empty")
                 : ""}
         </p>
@@ -167,12 +183,13 @@ export function BatchHistory({ history }: { history: BatchHistoryState }) {
         </button>
       </div>
 
-      {pageIds.length > 0 && (
+      {pageEntries.length > 0 && (
         <div style={{ overflowX: "auto", marginTop: 16, border: `1px solid ${C.line}` }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
                 <th scope="col" style={headCell}>{t("upload.history.col.date")}</th>
+                <th scope="col" style={headCell}>{t("upload.history.col.type")}</th>
                 <th scope="col" style={headCell}>{t("upload.history.col.uploader")}</th>
                 <th scope="col" style={headCell}>{t("upload.history.col.action")}</th>
                 <th scope="col" style={{ ...headCell, textAlign: "right" }}>{t("upload.history.col.routed")}</th>
@@ -184,12 +201,14 @@ export function BatchHistory({ history }: { history: BatchHistoryState }) {
               </tr>
             </thead>
             <tbody>
-              {pageIds.map((id) => {
-                const r = records[id];
+              {pageEntries.map((entry) => {
+                const id = entry.batchId;
+                const key = keyOf(entry);
+                const r = records[key];
                 if (!r || r === "error") {
                   return (
-                    <tr key={id}>
-                      <td style={{ ...cell, color: C.stoneText }} colSpan={7}>
+                    <tr key={key}>
+                      <td style={{ ...cell, color: C.stoneText }} colSpan={8}>
                         {t("upload.progress.batch", { id })}
                         {r === "error" ? ` · ${t("upload.history.error")}` : ""}
                       </td>
@@ -199,8 +218,9 @@ export function BatchHistory({ history }: { history: BatchHistoryState }) {
                 const { routed, rejected } = counts(r);
                 const ok = r.status === "completed";
                 return (
-                  <tr key={id}>
+                  <tr key={key}>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>{formatDate(r.createdAt ?? r.processedAt)}</td>
+                    <td style={{ ...cell, whiteSpace: "nowrap" }}>{kindLabel(r, t)}</td>
                     <td style={{ ...cell, wordBreak: "break-all" }}>{uploaderName(r)}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>{actionLabel(r, t)}</td>
                     <td style={{ ...cell, textAlign: "right" }}>{routed}</td>
@@ -211,7 +231,7 @@ export function BatchHistory({ history }: { history: BatchHistoryState }) {
                     <td style={{ ...cell, textAlign: "right" }}>
                       <button
                         type="button"
-                        onClick={() => setOpenId(id)}
+                        onClick={() => setOpenKey(key)}
                         aria-label={`${t("upload.history.view")}: ${t("upload.progress.batch", { id })}`}
                         style={{
                           fontFamily: sans,
