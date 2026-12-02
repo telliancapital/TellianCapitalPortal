@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/dal";
 import { listObjectsPage, presignDownload } from "@/lib/s3";
+import { isFileManagerOnly } from "@/lib/roles";
 
 const ROOT_PREFIX = "reports/";
 /* Shared documents shown to every customer. The double slash is the
@@ -99,7 +100,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  if (auth.session.groups.includes("InternalEmployee")) {
+  if (
+    auth.session.groups.includes("InternalEmployee") ||
+    isFileManagerOnly(auth.session.groups)
+  ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

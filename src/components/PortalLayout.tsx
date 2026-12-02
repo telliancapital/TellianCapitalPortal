@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { TellianLogo } from "@/components/TellianLogo";
 import { C, sans } from "@/lib/tokens";
 import { DURATION } from "@/lib/motion";
+import { ROLE_GROUPS, UPLOAD_PATH, canUploadFiles } from "@/lib/roles";
 
 /* ═══════════════════════════════════════════════════════════
    PORTAL SHELL — impersonation banner + header.
@@ -31,6 +33,7 @@ export function PortalLayout({
   const { user, loading, logout, refresh } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
+  const pathname = usePathname();
   const [exiting, setExiting] = useState(false);
 
   async function handleExitImpersonation() {
@@ -85,6 +88,17 @@ export function PortalLayout({
 
   const displayName =
     [user.firstName, user.lastName].filter(Boolean).join(" ") || user.username;
+
+  /* Section links exist only for roles that may upload files: Super Admin
+     gets both sections, a File Manager only File Upload. */
+  const navItems = canUploadFiles(user.groups)
+    ? [
+        ...(user.groups.includes(ROLE_GROUPS.ADMIN)
+          ? [{ href: "/admin", label: t("portal.nav.userManagement") }]
+          : []),
+        { href: UPLOAD_PATH, label: t("portal.nav.fileUpload") },
+      ]
+    : [];
 
   return (
     <div className="flex-1 flex flex-col min-h-screen" style={{ backgroundColor: C.bg }}>
@@ -175,7 +189,33 @@ export function PortalLayout({
           >
             <div className="flex items-center gap-4 md:gap-6">
               <TellianLogo className="h-8 md:h-10" />
-              {sectionLabel && (
+              {navItems.length > 0 ? (
+                <nav className="flex items-center gap-4 md:gap-6">
+                  {navItems.map((item) => {
+                    const active = pathname === item.href;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        aria-current={active ? "page" : undefined}
+                        style={{
+                          fontFamily: sans,
+                          fontSize: 10,
+                          fontWeight: 500,
+                          letterSpacing: "0.22em",
+                          textTransform: "uppercase",
+                          textDecoration: "none",
+                          color: active ? C.dark : C.stone,
+                          borderBottom: `1px solid ${active ? C.dark : "transparent"}`,
+                          padding: "6px 0",
+                        }}
+                      >
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              ) : sectionLabel && (
                 <span
                   className="hidden md:inline"
                   style={{

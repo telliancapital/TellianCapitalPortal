@@ -40,21 +40,28 @@ async function listGroupMembership(): Promise<Map<string, string[]>> {
   await Promise.all(
     VALID_GROUPS.map(async (group) => {
       let token: string | undefined;
-      do {
-        const page = await cognito.send(
-          new ListUsersInGroupCommand({
-            UserPoolId: getUserPoolId(),
-            GroupName: group,
-            Limit: PAGE_SIZE,
-            NextToken: token,
-          }),
-        );
-        for (const u of page.Users ?? []) {
-          if (!u.Username) continue;
-          membership.set(u.Username, [...(membership.get(u.Username) ?? []), group]);
-        }
-        token = page.NextToken;
-      } while (token);
+      try {
+        do {
+          const page = await cognito.send(
+            new ListUsersInGroupCommand({
+              UserPoolId: getUserPoolId(),
+              GroupName: group,
+              Limit: PAGE_SIZE,
+              NextToken: token,
+            }),
+          );
+          for (const u of page.Users ?? []) {
+            if (!u.Username) continue;
+            membership.set(u.Username, [...(membership.get(u.Username) ?? []), group]);
+          }
+          token = page.NextToken;
+        } while (token);
+      } catch (err) {
+        // A group that has not been created in this pool yet has no members;
+        // it must not take the whole user list down.
+        if ((err as { name?: string })?.name !== "ResourceNotFoundException") throw err;
+        console.warn(`Cognito group "${group}" does not exist in this user pool`);
+      }
     }),
   );
   return membership;

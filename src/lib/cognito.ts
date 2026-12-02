@@ -1,6 +1,7 @@
 import "server-only";
 
 import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
+import { ROLE_GROUPS } from "./roles";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -45,11 +46,7 @@ export const cognito = new Proxy({} as CognitoIdentityProviderClient, {
   },
 });
 
-export const COGNITO_GROUPS = {
-  ADMIN: "Admin",
-  USER: "User",
-  INTERNAL: "InternalEmployee",
-} as const;
+export const COGNITO_GROUPS = ROLE_GROUPS;
 
 export type CognitoGroup = (typeof COGNITO_GROUPS)[keyof typeof COGNITO_GROUPS];
 
@@ -57,6 +54,7 @@ export const VALID_GROUPS: readonly CognitoGroup[] = [
   COGNITO_GROUPS.ADMIN,
   COGNITO_GROUPS.USER,
   COGNITO_GROUPS.INTERNAL,
+  COGNITO_GROUPS.FILE_MANAGER,
 ];
 
 export function isValidGroup(g: string): g is CognitoGroup {

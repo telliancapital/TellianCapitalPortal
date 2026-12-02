@@ -67,6 +67,15 @@ export async function POST(request: Request) {
       );
     }
 
+    // A File Manager has no customer view, and their S3 access comes from
+    // their own credentials, which cannot be impersonated.
+    if (targetGroups.includes(COGNITO_GROUPS.FILE_MANAGER)) {
+      return NextResponse.json(
+        { error: "Cannot impersonate a file manager" },
+        { status: 400 },
+      );
+    }
+
     await setImpersonationCookie({
       targetUsername: target,
       targetGroups,
