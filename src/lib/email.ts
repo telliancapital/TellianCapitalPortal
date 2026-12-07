@@ -5,15 +5,57 @@ import "server-only";
    Env: BREVO_API_KEY, EMAIL_FROM, EMAIL_FROM_NAME. Without an
    API key nothing is sent and the caller gets `not_configured`
    so the admin can hand the link over manually.
+
+   Brevo accepts a send request for an address on its blocklist
+   and then drops the email, so the blocklist is checked first:
+   such a send is reported as `blocked`, never as sent.
    ═══════════════════════════════════════════════════════════ */
 
 const BREVO_ENDPOINT = "https://api.brevo.com/v3/smtp/email";
+const BREVO_BLOCKLIST_ENDPOINT = "https://api.brevo.com/v3/smtp/blockedContacts";
+const BLOCKLIST_PAGE_SIZE = 100; // Brevo's maximum
+const BLOCKLIST_MAX_PAGES = 20;
 const DEFAULT_FROM = "telliancapital@wondercode.ch";
 const DEFAULT_FROM_NAME = "Tellian Capital";
 
+/* Why Brevo refuses to deliver to an address. */
+export type EmailBlockReason = "undeliverable" | "opted_out";
+
 export type SendResult =
   | { sent: true }
-  | { sent: false; error: "not_configured" | string };
+  | { sent: false; error: "not_configured" | "blocked" | string; blockReason?: EmailBlockReason };
+
+/* Looks the address up in Brevo's blocklist (the list has no filter by
+   address, so it is read page by page). Returns null when the address is
+   not blocked, and also when the list cannot be read: the send then goes
+   ahead as it did before this check existed. */
+async function findBlockReason(apiKey: string, email: string): Promise<EmailBlockReason | null> {
+  const wanted = email.trim().toLowerCase();
+  try {
+    for (let page = 0; page < BLOCKLIST_MAX_PAGES; page++) {
+      const res = await fetch(
+        `${BREVO_BLOCKLIST_ENDPOINT}?limit=${BLOCKLIST_PAGE_SIZE}&offset=${page * BLOCKLIST_PAGE_SIZE}`,
+        { headers: { "api-key": apiKey, accept: "application/json" }, cache: "no-store" },
+      );
+      if (!res.ok) {
+        console.error("Brevo blocklist check failed", { status: res.status });
+        return null;
+      }
+      const data = (await res.json()) as {
+        contacts?: { email?: string; reason?: { code?: string } }[];
+      };
+      const contacts = data.contacts ?? [];
+      const hit = contacts.find((c) => c.email?.toLowerCase() === wanted);
+      // Brevo codes: hardBounce, or one of unsubscribed*, contactFlaggedAsSpam,
+      // adminBlocked.
+      if (hit) return hit.reason?.code === "hardBounce" ? "undeliverable" : "opted_out";
+      if (contacts.length < BLOCKLIST_PAGE_SIZE) return null;
+    }
+  } catch (err) {
+    console.error("Brevo blocklist check error", err);
+  }
+  return null;
+}
 
 interface SendEmailInput {
   to: { email: string; name?: string };
@@ -30,6 +72,12 @@ export async function sendEmail(input: SendEmailInput): Promise<SendResult> {
     email: process.env.EMAIL_FROM || DEFAULT_FROM,
     name: process.env.EMAIL_FROM_NAME || DEFAULT_FROM_NAME,
   };
+
+  const blockReason = await findBlockReason(apiKey, input.to.email);
+  if (blockReason) {
+    console.warn("Brevo send skipped: recipient is on the blocklist", { blockReason });
+    return { sent: false, error: "blocked", blockReason };
+  }
 
   try {
     const res = await fetch(BREVO_ENDPOINT, {

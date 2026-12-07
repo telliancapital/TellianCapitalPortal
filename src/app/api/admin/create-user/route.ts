@@ -21,7 +21,7 @@ import {
   updateActivation,
   type ActivationEmailStatus,
 } from "@/lib/activation";
-import { sendActivationEmail } from "@/lib/email";
+import { sendActivationEmail, type EmailBlockReason } from "@/lib/email";
 
 interface CreateUserBody {
   customerId?: string;
@@ -335,6 +335,7 @@ async function issueActivation(
 ): Promise<{
   activationLink: string | null;
   activationEmail: ActivationEmailStatus;
+  emailBlockReason?: EmailBlockReason;
   expiresAt: string | null;
   ttlHours: number;
 }> {
@@ -374,7 +375,13 @@ async function issueActivation(
     );
   }
 
-  return { activationLink, activationEmail, expiresAt, ttlHours };
+  return {
+    activationLink,
+    activationEmail,
+    ...(!result.sent && result.blockReason ? { emailBlockReason: result.blockReason } : {}),
+    expiresAt,
+    ttlHours,
+  };
 }
 
 function mapCognitoError(err: unknown, username: string): NextResponse {

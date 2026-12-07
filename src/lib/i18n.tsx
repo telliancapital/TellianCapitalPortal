@@ -423,6 +423,18 @@ const translations = {
     de: "Der Aktivierungslink für {id} konnte nicht per E-Mail versendet werden. Senden Sie ihn dem Mandanten über einen sicheren Kanal. Er ist einmalig und {validity} gültig.",
     en: "The activation link for {id} could not be emailed. Send it to the client through a secure channel. It can be used once and is valid for {validity}.",
   },
+  "admin.created.customerBodyUndeliverable": {
+    de: "Es wurde keine E-Mail gesendet: Eine frühere E-Mail an {email} war unzustellbar, die Adresse ist deshalb gesperrt. Korrigieren Sie die E-Mail-Adresse von {id} und senden Sie den Link erneut.",
+    en: "No email was sent: an earlier email to {email} could not be delivered, so the address is blocked. Correct the email address of {id} and resend the link.",
+  },
+  "admin.created.customerBodyOptedOut": {
+    de: "Es wurde keine E-Mail gesendet: {email} ist gesperrt, weil der Empfänger sich abgemeldet oder eine frühere E-Mail als Spam gemeldet hat. Senden Sie den Aktivierungslink für {id} über einen sicheren Kanal. Er ist einmalig und {validity} gültig.",
+    en: "No email was sent: {email} is blocked because the recipient unsubscribed or reported an earlier email as spam. Send the activation link for {id} through a secure channel. It can be used once and is valid for {validity}.",
+  },
+  "admin.toast.emailBlocked": {
+    de: "E-Mail an {email} nicht gesendet: Adresse gesperrt.",
+    en: "Email to {email} not sent: address is blocked.",
+  },
   "admin.ttl.days": { de: "{n} Tage", en: "{n} days" },
   "admin.ttl.hours": { de: "{n} Stunden", en: "{n} hours" },
   "admin.bulk.selected": { de: "{count} ausgewählt", en: "{count} selected" },

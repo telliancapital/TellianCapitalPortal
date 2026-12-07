@@ -64,6 +64,8 @@ interface ActivationResult {
   email: string;
   link: string | null;
   emailStatus: "SENT" | "FAILED" | "NOT_SENT";
+  /* Set when the email provider refuses to deliver to the address. */
+  blockReason?: "undeliverable" | "opted_out";
   ttlHours: number;
 }
 
@@ -487,18 +489,24 @@ function AdminContent() {
       email?: string;
       activationLink?: string | null;
       activationEmail?: ActivationResult["emailStatus"];
+      emailBlockReason?: ActivationResult["blockReason"];
       ttlHours?: number;
     };
     if (!res.ok) {
       toast.error(data.error ?? "Failed to resend activation link");
       return;
     }
-    toast.success(t("admin.toast.resent", { id: getDisplayId(u) }));
+    if (data.emailBlockReason) {
+      toast.error(t("admin.toast.emailBlocked", { email: data.email ?? u.email ?? "" }));
+    } else {
+      toast.success(t("admin.toast.resent", { id: getDisplayId(u) }));
+    }
     setActivationResult({
       username: u.username,
       email: data.email ?? u.email ?? "",
       link: data.activationLink ?? null,
       emailStatus: data.activationEmail ?? "NOT_SENT",
+      blockReason: data.emailBlockReason,
       ttlHours: data.ttlHours ?? DEFAULT_TTL_HOURS,
     });
     void loadUsers();
@@ -1049,7 +1057,11 @@ function ActivationLinkDialog({
       body={
         result.emailStatus === "SENT"
           ? t("admin.created.customerBody", vars)
-          : t("admin.created.customerBodyNotSent", vars)
+          : result.blockReason === "undeliverable"
+            ? t("admin.created.customerBodyUndeliverable", vars)
+            : result.blockReason === "opted_out"
+              ? t("admin.created.customerBodyOptedOut", vars)
+              : t("admin.created.customerBodyNotSent", vars)
       }
       fields={result.link ? [{ label: t("admin.activation.linkLabel"), value: result.link }] : []}
       onClose={onClose}
@@ -1770,6 +1782,7 @@ function CreateUserModal({
         temporaryPassword?: string;
         activationLink?: string | null;
         activationEmail?: ActivationResult["emailStatus"];
+        emailBlockReason?: ActivationResult["blockReason"];
         ttlHours?: number;
       };
       if (!res.ok) {
@@ -1796,6 +1809,7 @@ function CreateUserModal({
             email: email.trim(),
             link: data.activationLink ?? null,
             emailStatus: data.activationEmail ?? "NOT_SENT",
+            blockReason: data.emailBlockReason,
             ttlHours: data.ttlHours ?? DEFAULT_TTL_HOURS,
           },
         });
