@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import {
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -90,6 +91,14 @@ export async function listObjectsPage(
   }
 
   return { objects, nextCursor: token ?? null };
+}
+
+/* User metadata of one object (x-amz-meta-*, keys in lower case). */
+export async function getObjectMetadata(key: string): Promise<Record<string, string>> {
+  const res = await getS3Client().send(
+    new HeadObjectCommand({ Bucket: getBucketName(), Key: key }),
+  );
+  return res.Metadata ?? {};
 }
 
 export function presignDownload(key: string, expiresIn = 900): Promise<string> {
