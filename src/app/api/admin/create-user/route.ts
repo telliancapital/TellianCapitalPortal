@@ -15,6 +15,7 @@ import {
 import { requireApiGroup } from "@/lib/dal";
 import {
   buildActivationLink,
+  buildRenewalLink,
   getActivationTtlHours,
   issueActivationSecret,
   nowIso,
@@ -362,7 +363,14 @@ async function issueActivation(
     return { activationLink: null, activationEmail: "FAILED", expiresAt: null, ttlHours };
   }
 
-  const result = await sendActivationEmail({ to: email, name, link: activationLink, ttlHours });
+  const result = await sendActivationEmail({
+    to: email,
+    name,
+    link: activationLink,
+    ttlHours,
+    // A new customer has not used their one request for a new link yet.
+    renewLink: buildRenewalLink(sub, secret, requestOrigin),
+  });
   const activationEmail: ActivationEmailStatus = result.sent
     ? "SENT"
     : result.error === "not_configured"

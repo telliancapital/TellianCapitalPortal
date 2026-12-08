@@ -8,6 +8,7 @@ import { COGNITO_GROUPS, cognito, getUserPoolId } from "@/lib/cognito";
 import { requireApiGroup } from "@/lib/dal";
 import {
   buildActivationLink,
+  buildRenewalLink,
   clearActivation,
   getActivationTtlHours,
   issueActivationSecret,
@@ -84,7 +85,8 @@ export async function POST(request: Request) {
     if (!sub) {
       return NextResponse.json({ error: "User has no sub." }, { status: 500 });
     }
-    if (readActivationState(attrs).stage === "completed") {
+    const activation = readActivationState(attrs);
+    if (activation.stage === "completed") {
       return NextResponse.json(
         { error: "The account is already activated. Use Reset password instead." },
         { status: 409 },
@@ -93,7 +95,8 @@ export async function POST(request: Request) {
 
     const ttlHours = getActivationTtlHours();
     const { secret, tokenHash, expiresAt } = issueActivationSecret();
-    const link = buildActivationLink(sub, secret, new URL(request.url).origin);
+    const origin = new URL(request.url).origin;
+    const link = buildActivationLink(sub, secret, origin);
 
     await clearActivation(username, ["openedAt", "verifiedAt", "passwordAt"]);
     await updateActivation(username, {
@@ -111,6 +114,9 @@ export async function POST(request: Request) {
       name,
       link,
       ttlHours,
+      // The customer can request a new link once ever; once that is used,
+      // the email goes out without the request link.
+      renewLink: activation.renewedAt ? undefined : buildRenewalLink(sub, secret, origin),
     });
     const emailStatus = result.sent
       ? "SENT"
