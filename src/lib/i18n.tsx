@@ -644,6 +644,12 @@ const translations = {
     en: "Filter by status",
   },
   "admin.filter.status.all": { de: "Alle Status", en: "All statuses" },
+  "admin.filter.rm.label": {
+    de: "Nach Relationship Manager filtern",
+    en: "Filter by Relationship Manager",
+  },
+  "admin.filter.rm.all": { de: "Alle Relationship Manager", en: "All Relationship Managers" },
+  "admin.filter.rm.unassigned": { de: "Nicht zugewiesen", en: "Not assigned" },
   "admin.pagination.info": {
     de: "Seite {current} von {total}",
     en: "Page {current} of {total}",

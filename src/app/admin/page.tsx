@@ -86,6 +86,34 @@ function getRole(u: AdminUser): Role {
   return (u.groups[0] ?? "User") as Role;
 }
 
+/* Filter value for customers who have no Relationship Manager; the other
+   values are the RM's username. */
+const RM_UNASSIGNED = "__unassigned__";
+
+/* The Relationship Manager filter value a user falls under. Only customers
+   have an RM, so staff accounts fall under none. */
+function getRmFilterValue(u: AdminUser): string | null {
+  if (getRole(u) !== "User") return null;
+  return u.assignedRm?.trim() || RM_UNASSIGNED;
+}
+
+/* Every RM assigned to at least one customer, by name. An RM whose account
+   no longer exists is listed under the stored username. Used by the RM
+   filter and by the RM field of the customer form, so both show one list. */
+function getAssignedRmOptions(users: AdminUser[]): { value: string; label: string }[] {
+  return Array.from(
+    new Set(
+      users.map(getRmFilterValue).filter((v): v is string => v !== null && v !== RM_UNASSIGNED),
+    ),
+  )
+    .map((username) => {
+      const rm = users.find((u) => u.username === username);
+      const name = rm ? getDisplayName(rm) : "—";
+      return { value: username, label: name !== "—" ? name : (rm?.email ?? username) };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
 function getDisplayId(u: AdminUser): string {
   const role = getRole(u);
   if (role === "Admin" || role === "InternalEmployee" || role === "FileManager") {
@@ -304,6 +332,7 @@ function AdminContent() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<Role[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<AccountStatus[]>([]);
+  const [selectedRms, setSelectedRms] = useState<string[]>([]);
   /* Usernames ticked for a bulk action — kept across pages and filters. */
   const [selectedUsernames, setSelectedUsernames] = useState<Set<string>>(() => new Set());
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
@@ -367,8 +396,17 @@ function AdminContent() {
       selectedRoles.length === 0 || selectedRoles.includes(getRole(u));
     const matchesStatus =
       selectedStatuses.length === 0 || selectedStatuses.includes(getAccountStatus(u));
-    return matchesSearch && matchesRole && matchesStatus;
+    const rmValue = getRmFilterValue(u);
+    const matchesRm =
+      selectedRms.length === 0 || (rmValue !== null && selectedRms.includes(rmValue));
+    return matchesSearch && matchesRole && matchesStatus && matchesRm;
   });
+
+  /* The assigned RMs, then the entry for customers without one. */
+  const rmFilterOptions = [
+    ...getAssignedRmOptions(users),
+    { value: RM_UNASSIGNED, label: t("admin.filter.rm.unassigned") },
+  ];
 
   const selectedUsers = users.filter((u) => selectedUsernames.has(u.username));
   const allFilteredSelected =
@@ -404,7 +442,7 @@ function AdminContent() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedRoles, selectedStatuses]);
+  }, [searchTerm, selectedRoles, selectedStatuses, selectedRms]);
 
   async function handleChangeRole(u: AdminUser, newRole: Role) {
     const res = await fetch("/api/admin/change-role", {
@@ -791,6 +829,13 @@ function AdminContent() {
           onChange={setSelectedStatuses}
           allLabel={t("admin.filter.status.all")}
           ariaLabel={t("admin.filter.status.label")}
+        />
+        <FilterDropdown
+          options={rmFilterOptions}
+          selected={selectedRms}
+          onChange={setSelectedRms}
+          allLabel={t("admin.filter.rm.all")}
+          ariaLabel={t("admin.filter.rm.label")}
         />
       </div>
 
@@ -1610,9 +1655,8 @@ function CreateUserModal({
   >(null);
 
   const isStaff = role === "Admin" || role === "InternalEmployee" || role === "FileManager";
-  const rmCandidates = users.filter(
-    (u) => u.groups.includes("Admin") || u.groups.includes("InternalEmployee"),
-  );
+  /* Same list as the RM filter of the user list. */
+  const rmOptions = getAssignedRmOptions(users);
 
   /* Focus first control on open */
   useEffect(() => {
@@ -2053,7 +2097,8 @@ function CreateUserModal({
               disabled={submitting}
             />
 
-            {/* Profile image */}
+            {/* Profile image — not asked for when a customer is added */}
+            {(isStaff || isEdit) && (
             <div>
               <ProfileImageUpload
                 label={t("admin.modal.profileImage")}
@@ -2068,6 +2113,7 @@ function CreateUserModal({
                 removeLabel={t("admin.modal.image.remove")}
               />
             </div>
+            )}
 
             {!isStaff && (
               <>
@@ -2120,9 +2166,9 @@ function CreateUserModal({
                     }}
                   >
                     <option value="">{t("admin.modal.rmNone")}</option>
-                    {rmCandidates.map((rmUser) => (
-                      <option key={rmUser.username} value={rmUser.username}>
-                        {`${rmUser.firstName ?? ""} ${rmUser.lastName ?? ""}`.trim() || rmUser.username}
+                    {rmOptions.map((rm) => (
+                      <option key={rm.value} value={rm.value}>
+                        {rm.label}
                       </option>
                     ))}
                   </select>
