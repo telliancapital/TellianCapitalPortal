@@ -168,6 +168,43 @@ const translations = {
     de: "Dieser Link wurde bereits verwendet. Melden Sie sich mit Ihrer Kunden-ID und Ihrem Passwort an.",
     en: "This link has already been used. Sign in with your client ID and password.",
   },
+  // Request for a new activation link (second link of the invitation email)
+  "activate.renew.sent.headline": { de: "Neuer Link gesendet.", en: "New link sent." },
+  "activate.renew.sent.body": {
+    de: "Wir haben Ihnen einen neuen Aktivierungslink per E-Mail gesendet. Er ist {validity} gültig.",
+    en: "We have emailed you a new activation link. It is valid for {validity}.",
+  },
+  "activate.renew.still_valid.headline": { de: "Link noch gültig.", en: "Link still valid." },
+  "activate.renew.still_valid.body": {
+    de: "Ihr Aktivierungslink ist noch gültig. Bitte verwenden Sie den Link aus Ihrer E-Mail. Einen neuen Link können Sie erst anfordern, wenn er abgelaufen ist.",
+    en: "Your activation link is still valid. Please use the link in your email. You can request a new one only after it has expired.",
+  },
+  "activate.renew.already_requested.headline": {
+    de: "Bereits angefordert.",
+    en: "Already requested.",
+  },
+  "activate.renew.already_requested.body": {
+    de: "Sie haben bereits einen neuen Aktivierungslink angefordert. Ein weiterer Link kann nicht angefordert werden. Bitte wenden Sie sich an Ihren Relationship Manager.",
+    en: "You have already requested a new activation link. Another one cannot be requested. Please contact your relationship manager.",
+  },
+  "activate.renew.completed.headline": { de: "Bereits aktiviert.", en: "Already activated." },
+  "activate.renew.completed.body": {
+    de: "Ihr Konto ist bereits aktiviert. Melden Sie sich mit Ihrer Kunden-ID und Ihrem Passwort an.",
+    en: "Your account is already activated. Sign in with your client ID and password.",
+  },
+  "activate.renew.invalid.headline": { de: "Link ungültig.", en: "Invalid link." },
+  "activate.renew.invalid.body": {
+    de: "Über diesen Link kann kein neuer Aktivierungslink angefordert werden. Bitte wenden Sie sich an Ihren Relationship Manager.",
+    en: "A new activation link cannot be requested with this link. Please contact your relationship manager.",
+  },
+  "activate.renew.send_failed.headline": {
+    de: "E-Mail nicht gesendet.",
+    en: "Email not sent.",
+  },
+  "activate.renew.send_failed.body": {
+    de: "Der neue Aktivierungslink konnte nicht gesendet werden. Bitte versuchen Sie es später über denselben Link erneut oder wenden Sie sich an Ihren Relationship Manager.",
+    en: "The new activation link could not be sent. Please try the same link again later or contact your relationship manager.",
+  },
   "activate.verify.headline": { de: "Zugang aktivieren.", en: "Activate your access." },
   "activate.verify.subtext": {
     de: "Geben Sie zur Bestätigung die Kunden-ID ein, die Sie von Tellian Capital erhalten haben.",

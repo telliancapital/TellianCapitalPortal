@@ -120,21 +120,31 @@ interface ActivationEmailInput {
   name: string;
   link: string;
   ttlHours: number;
+  /* Link to request a new activation link once this one has expired. Left
+     out when the customer has already used their one request. */
+  renewLink?: string;
 }
 
+// Whole days read better than "168 Stunden"; anything else stays in hours.
+function validityText(ttlHours: number): string {
+  return ttlHours >= 48 && ttlHours % 24 === 0
+    ? `${ttlHours / 24} Tagen`
+    : `${ttlHours} Stunden`;
+}
+
+/* Invitation email: the activation link and, unless already used, the link
+   to request a new one after expiry. */
 export function sendActivationEmail({
   to,
   name,
   link,
   ttlHours,
+  renewLink,
 }: ActivationEmailInput): Promise<SendResult> {
   const safeName = escapeHtml(name);
   const safeLink = escapeHtml(link);
-  // Whole days read better than "168 Stunden"; anything else stays in hours.
-  const validity =
-    ttlHours >= 48 && ttlHours % 24 === 0
-      ? `${ttlHours / 24} Tagen`
-      : `${ttlHours} Stunden`;
+  const safeRenewLink = renewLink ? escapeHtml(renewLink) : null;
+  const validity = validityText(ttlHours);
   const subject = "Ihr Zugang zum Tellian Capital Kundenportal / Your Tellian Capital portal access";
 
   const text = [
@@ -150,6 +160,14 @@ export function sendActivationEmail({
     "",
     `Bitte beachten Sie, dass der Aktivierungslink aus Sicherheitsgründen nur einmal verwendet werden kann und nach ${validity} abläuft.`,
     "",
+    ...(renewLink
+      ? [
+          "Sollte der Link bereits abgelaufen sein, können Sie über den folgenden Link einmalig einen neuen Aktivierungslink anfordern:",
+          "",
+          renewLink,
+          "",
+        ]
+      : []),
     "Falls Sie Fragen haben oder bei der Aktivierung Schwierigkeiten auftreten, stehen wir Ihnen gerne zur Verfügung. Sie können sich selbstverständlich auch direkt telefonisch an Ihren persönlichen Kundenberater wenden.",
     "",
     "Freundliche Grüsse",
@@ -182,10 +200,91 @@ export function sendActivationEmail({
           <tr><td style="padding:0 40px 24px;font-size:13px;line-height:1.6;color:#68635A;">
             <p style="margin:0;">Sollte die Schaltfläche nicht funktionieren, können Sie den folgenden Link kopieren und direkt in Ihrem Browser öffnen:</p>
             <p style="margin:8px 0 0;word-break:break-all;"><a href="${safeLink}" style="color:#281F33;">${safeLink}</a></p>
-          </td></tr>
+          </td></tr>${
+            safeRenewLink
+              ? `
+          <tr><td style="padding:0 40px 24px;font-size:13px;line-height:1.6;color:#68635A;">
+            <p style="margin:0;">Sollte der Link bereits abgelaufen sein, können Sie einmalig einen neuen Aktivierungslink anfordern:</p>
+            <p style="margin:8px 0 0;"><a href="${safeRenewLink}" style="color:#281F33;">Neuen Aktivierungslink anfordern</a></p>
+          </td></tr>`
+              : ""
+          }
           <tr><td style="padding:0 40px;"><div style="height:1px;background:#D8D5CF;"></div></td></tr>
           <tr><td style="padding:24px 40px 0;font-size:15px;line-height:1.6;">
             <p style="margin:0 0 12px;">Falls Sie Fragen haben oder bei der Aktivierung Schwierigkeiten auftreten, stehen wir Ihnen gerne zur Verfügung. Sie können sich selbstverständlich auch direkt telefonisch an Ihren persönlichen Kundenberater wenden.</p>
+            <p style="margin:0;">Freundliche Grüsse<br />Tellian Capital AG</p>
+          </td></tr>
+          <tr><td style="padding:24px 40px 40px;font-size:9px;letter-spacing:0.18em;text-transform:uppercase;color:#8A857C;">Tellian Capital AG · FINMA-lizenziert · Zürich</td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>`;
+
+  return sendEmail({ to: { email: to, name }, subject, html, text });
+}
+
+/* New activation link email: sent when the customer requested a new link
+   after the first one expired. Its own template, with the activation link
+   only; a further link cannot be requested. */
+export function sendRenewedActivationEmail({
+  to,
+  name,
+  link,
+  ttlHours,
+}: Omit<ActivationEmailInput, "renewLink">): Promise<SendResult> {
+  const safeName = escapeHtml(name);
+  const safeLink = escapeHtml(link);
+  const validity = validityText(ttlHours);
+  const subject =
+    "Ihr neuer Aktivierungslink für das Tellian Capital Kundenportal / Your new Tellian Capital activation link";
+
+  const text = [
+    `Guten Tag ${name}`,
+    "",
+    "Sie haben einen neuen Aktivierungslink für das Tellian Capital Kundenportal angefordert.",
+    "",
+    "Um Ihren Zugang zu aktivieren, legen Sie bitte über den folgenden Link Ihr persönliches Passwort fest:",
+    "",
+    link,
+    "",
+    `Bitte beachten Sie, dass der Aktivierungslink aus Sicherheitsgründen nur einmal verwendet werden kann und nach ${validity} abläuft. Sollte auch dieser Link ablaufen, wenden Sie sich bitte an Ihren persönlichen Kundenberater.`,
+    "",
+    "Falls Sie Fragen haben oder bei der Aktivierung Schwierigkeiten auftreten, stehen wir Ihnen gerne zur Verfügung.",
+    "",
+    "Freundliche Grüsse",
+    "Tellian Capital AG",
+  ].join("\n");
+
+  const html = `<!doctype html>
+<html lang="de">
+  <body style="margin:0;padding:0;background:#F4F4F0;font-family:Inter,Helvetica,Arial,sans-serif;color:#191718;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F4F4F0;">
+      <tr><td align="center" style="padding:40px 16px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#FFFFFF;border:1px solid #D8D5CF;">
+          <tr><td style="padding:40px 40px 8px;">
+            <div style="font-size:10px;letter-spacing:0.22em;text-transform:uppercase;color:#8A857C;">Kundenportal</div>
+            <div style="width:28px;height:2px;background:#191718;margin:16px 0 20px;"></div>
+            <h1 style="font-family:Lustria,Georgia,serif;font-weight:400;font-style:italic;font-size:28px;line-height:1.1;margin:0;">Ihr neuer Aktivierungslink.</h1>
+          </td></tr>
+          <tr><td style="padding:16px 40px 0;font-size:15px;line-height:1.6;">
+            <p style="margin:0 0 12px;">Guten Tag ${safeName}</p>
+            <p style="margin:0 0 12px;">Sie haben einen neuen Aktivierungslink für das Tellian Capital Kundenportal angefordert.</p>
+            <p style="margin:0 0 12px;">Um Ihren Zugang zu aktivieren, legen Sie bitte über den folgenden Link Ihr persönliches Passwort fest:</p>
+          </td></tr>
+          <tr><td style="padding:12px 40px 8px;">
+            <a href="${safeLink}" style="display:inline-block;background:#281F33;color:#F4F4F0;text-decoration:none;font-size:12px;font-weight:600;letter-spacing:0.18em;text-transform:uppercase;padding:16px 32px;">Zugang aktivieren →</a>
+          </td></tr>
+          <tr><td style="padding:16px 40px 0;font-size:15px;line-height:1.6;">
+            <p style="margin:0 0 12px;">Bitte beachten Sie, dass der Aktivierungslink aus Sicherheitsgründen nur einmal verwendet werden kann und nach ${validity} abläuft. Sollte auch dieser Link ablaufen, wenden Sie sich bitte an Ihren persönlichen Kundenberater.</p>
+          </td></tr>
+          <tr><td style="padding:0 40px 24px;font-size:13px;line-height:1.6;color:#68635A;">
+            <p style="margin:0;">Sollte die Schaltfläche nicht funktionieren, können Sie den folgenden Link kopieren und direkt in Ihrem Browser öffnen:</p>
+            <p style="margin:8px 0 0;word-break:break-all;"><a href="${safeLink}" style="color:#281F33;">${safeLink}</a></p>
+          </td></tr>
+          <tr><td style="padding:0 40px;"><div style="height:1px;background:#D8D5CF;"></div></td></tr>
+          <tr><td style="padding:24px 40px 0;font-size:15px;line-height:1.6;">
+            <p style="margin:0 0 12px;">Falls Sie Fragen haben oder bei der Aktivierung Schwierigkeiten auftreten, stehen wir Ihnen gerne zur Verfügung.</p>
             <p style="margin:0;">Freundliche Grüsse<br />Tellian Capital AG</p>
           </td></tr>
           <tr><td style="padding:24px 40px 40px;font-size:9px;letter-spacing:0.18em;text-transform:uppercase;color:#8A857C;">Tellian Capital AG · FINMA-lizenziert · Zürich</td></tr>

@@ -30,6 +30,9 @@ export const ACTIVATION_ATTR = {
   verifiedAt: "custom:actVerifiedAt",
   passwordAt: "custom:actPasswordAt",
   mfaAt: "custom:actMfaAt",
+  /* When the customer used their one request for a new link after the
+     first one expired. Never cleared: the request is possible once ever. */
+  renewedAt: "custom:actRenewedAt",
   lastLoginAt: "custom:lastLoginAt",
 } as const;
 
@@ -54,6 +57,7 @@ export interface ActivationState {
   verifiedAt: string | null;
   passwordAt: string | null;
   mfaAt: string | null;
+  renewedAt: string | null;
   lastLoginAt: string | null;
 }
 
@@ -111,6 +115,7 @@ export function readActivationState(
     verifiedAt,
     passwordAt,
     mfaAt,
+    renewedAt: attr(attrs, ACTIVATION_ATTR.renewedAt),
     lastLoginAt: attr(attrs, ACTIVATION_ATTR.lastLoginAt),
   };
 }
@@ -143,6 +148,19 @@ export function buildActivationLink(
 ): string {
   const base = (process.env.APP_BASE_URL || requestOrigin).replace(/\/+$/, "");
   return `${base}/activate?token=${encodeURIComponent(`${sub}.${secret}`)}`;
+}
+
+/* The link in the invitation email with which the customer can ask, once,
+   for a new activation link after this one has expired. It carries the same
+   token as the activation link, so it stops matching as soon as any new
+   link is issued. */
+export function buildRenewalLink(
+  sub: string,
+  secret: string,
+  requestOrigin: string,
+): string {
+  const base = (process.env.APP_BASE_URL || requestOrigin).replace(/\/+$/, "");
+  return `${base}/activate/renew?token=${encodeURIComponent(`${sub}.${secret}`)}`;
 }
 
 export function parseActivationToken(
@@ -231,6 +249,62 @@ export async function findActivationUser(
       state,
     },
   };
+}
+
+export interface RenewalUser extends ActivationUser {
+  enabled: boolean;
+  /* Whether the token's secret is the one of the current activation link. */
+  secretMatches: boolean;
+  /* Hash of the current link, to put it back if the new email cannot be sent. */
+  tokenHash: string | null;
+}
+
+/**
+ * Resolves the user behind a request for a new activation link. Unlike
+ * `findActivationUser` it does not reject an expired link or a secret that
+ * no longer matches: the caller needs the user's state to say why a
+ * request cannot be granted.
+ */
+export async function findRenewalUser(token: string | undefined): Promise<RenewalUser | null> {
+  const parsed = parseActivationToken(token);
+  if (!parsed) return null;
+
+  try {
+    const list = await cognito.send(
+      new ListUsersCommand({
+        UserPoolId: getUserPoolId(),
+        Filter: `sub = "${parsed.sub}"`,
+        Limit: 1,
+      }),
+    );
+    const username = list.Users?.[0]?.Username;
+    if (!username) return null;
+
+    const user = await cognito.send(
+      new AdminGetUserCommand({ UserPoolId: getUserPoolId(), Username: username }),
+    );
+    const attributes = user.UserAttributes ?? [];
+    const tokenHash = attr(attributes, ACTIVATION_ATTR.tokenHash);
+    let secretMatches = false;
+    if (tokenHash) {
+      const expected = Buffer.from(tokenHash, "hex");
+      const actual = Buffer.from(hashSecret(parsed.secret), "hex");
+      secretMatches = expected.length === actual.length && timingSafeEqual(expected, actual);
+    }
+    return {
+      username,
+      sub: parsed.sub,
+      email: attr(attributes, "email"),
+      attributes,
+      state: readActivationState(attributes),
+      enabled: user.Enabled !== false,
+      secretMatches,
+      tokenHash,
+    };
+  } catch (err) {
+    console.error("Renewal lookup failed", err);
+    return null;
+  }
 }
 
 /* ── Writes ─────────────────────────────────────────────── */
