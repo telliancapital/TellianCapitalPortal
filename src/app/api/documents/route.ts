@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/dal";
 import { listObjectsPage, presignDownload } from "@/lib/s3";
 import { isFileManagerOnly } from "@/lib/roles";
+import { categorizeDocument, type DocumentCategory } from "@/lib/documentCategory";
 
 const ROOT_PREFIX = "reports/";
 /* Shared documents shown to every customer. The double slash is the
@@ -16,6 +17,7 @@ export interface DocumentItem {
   customerId: string;
   filename: string;
   title: string;
+  category: DocumentCategory;
   fileFormat: string;
   fileSize: string;
   lastModified: string | null;
@@ -49,6 +51,7 @@ async function listGeneralDocuments(): Promise<DocumentItem[]> {
           customerId: "",
           filename,
           title: deriveTitle(filename),
+          category: categorizeDocument(filename, true),
           fileFormat: deriveFormat(filename),
           fileSize: formatBytes(size),
           lastModified: lastModified ? new Date(lastModified).toISOString() : null,
@@ -134,6 +137,7 @@ export async function GET(request: Request) {
           customerId,
           filename,
           title: deriveTitle(filename),
+          category: categorizeDocument(filename, false),
           fileFormat: deriveFormat(filename),
           fileSize: formatBytes(o.Size ?? 0),
           lastModified: o.LastModified
