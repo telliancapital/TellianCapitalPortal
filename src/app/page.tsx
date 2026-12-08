@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PortalLayout } from "@/components/PortalLayout";
 import { MfaSettingsCard } from "@/components/MfaSettingsCard";
+import { FilterDropdown } from "@/components/FilterDropdown";
 import { useAuth } from "@/lib/auth";
 import { useI18n, type Locale } from "@/lib/i18n";
 import { C, LABEL, sans, serif, selectChevron } from "@/lib/tokens";
 import { DURATION } from "@/lib/motion";
+import { DOCUMENT_CATEGORIES, type DocumentCategory } from "@/lib/documentCategory";
 
 /* ═══════════════════════════════════════════════════════════
    CLIENT DASHBOARD — "Ihre Dokumente"
@@ -26,6 +28,7 @@ interface Document {
   customerId: string;
   filename: string;
   title: string;
+  category: DocumentCategory;
   fileFormat: string;
   fileSize: string;
   lastModified: string | null;
@@ -107,6 +110,7 @@ export default function DocumentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
+  const [selectedCategories, setSelectedCategories] = useState<DocumentCategory[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
 
   const hasUserMgmtAccess =
@@ -172,12 +176,22 @@ export default function DocumentsPage() {
 
   const filteredDocuments = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    if (!q) return documents;
     return documents.filter((d) => {
+      if (selectedCategories.length > 0 && !selectedCategories.includes(d.category)) return false;
+      if (!q) return true;
       const haystack = `${d.title} ${d.filename} ${d.customerId}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [documents, searchTerm]);
+  }, [documents, searchTerm, selectedCategories]);
+
+  /* The filter offers only the categories this client has documents in. */
+  const categoryOptions = useMemo(() => {
+    const present = new Set(documents.map((d) => d.category));
+    return DOCUMENT_CATEGORIES.filter((c) => present.has(c)).map((c) => ({
+      value: c,
+      label: t(`docs.category.${c}`),
+    }));
+  }, [documents, t]);
 
   const sortedDocuments = useMemo(() => {
     const list = [...filteredDocuments];
@@ -209,6 +223,11 @@ export default function DocumentsPage() {
 
   const updateSearch = (value: string) => {
     setSearchTerm(value);
+    setCurrentPage(1);
+  };
+
+  const updateCategories = (values: DocumentCategory[]) => {
+    setSelectedCategories(values);
     setCurrentPage(1);
   };
 
@@ -284,9 +303,9 @@ export default function DocumentsPage() {
             </p>
           )}
 
-          {/* Search + Sort row */}
+          {/* Search + Filter + Sort row; wraps when the three do not fit */}
           <div
-            className="flex flex-wrap md:flex-nowrap items-end"
+            className="flex flex-wrap items-end"
             style={{ gap: 16, marginTop: 32 }}
           >
             <div style={{ position: "relative", flex: 1, minWidth: 180 }}>
@@ -331,6 +350,14 @@ export default function DocumentsPage() {
                 onBlur={(e) => (e.currentTarget.style.borderBottomColor = C.line)}
               />
             </div>
+            <FilterDropdown
+              options={categoryOptions}
+              selected={selectedCategories}
+              onChange={updateCategories}
+              allLabel={t("docs.filter.category.all")}
+              ariaLabel={t("docs.filter.category.label")}
+              minWidth={190}
+            />
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
               <label htmlFor="sort-select" style={{ ...LABEL, whiteSpace: "nowrap" }}>
                 {t("docs.sort.label")}
@@ -413,7 +440,9 @@ export default function DocumentsPage() {
                   margin: 0,
                 }}
               >
-                {searchTerm ? t("docs.empty.search.headline") : t("docs.empty.headline")}
+                {searchTerm || selectedCategories.length > 0
+                  ? t("docs.empty.search.headline")
+                  : t("docs.empty.headline")}
               </p>
             )}
 
@@ -421,7 +450,7 @@ export default function DocumentsPage() {
               <>
                 <div style={{ display: "flex", flexDirection: "column" }}>
                   <div
-                    className="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_120px_44px]"
+                    className="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_170px_120px_44px]"
                     style={{
                       gap: 16,
                       padding: "12px 0",
@@ -429,6 +458,7 @@ export default function DocumentsPage() {
                     }}
                   >
                     <span style={LABEL}>{t("docs.col.title")}</span>
+                    <span style={LABEL}>{t("docs.col.category")}</span>
                     <span style={LABEL}>{t("docs.col.date")}</span>
                     <span />
                   </div>
@@ -665,14 +695,16 @@ function DocumentRow({
   locale: Locale;
   downloadLabel: string;
 }) {
+  const { t } = useI18n();
   const date = formatDate(doc.lastModified, locale);
+  const category = t(`docs.category.${doc.category}`);
   return (
     <a
       href={doc.downloadUrl}
       target="_blank"
       rel="noopener noreferrer"
       aria-label={`${downloadLabel}: ${doc.title}`}
-      className="tellian-portal-dokument grid grid-cols-[minmax(0,1fr)_44px] lg:grid-cols-[minmax(0,1fr)_120px_44px] gap-3 lg:gap-4 items-center"
+      className="tellian-portal-dokument grid grid-cols-[minmax(0,1fr)_44px] lg:grid-cols-[minmax(0,1fr)_170px_120px_44px] gap-3 lg:gap-4 items-center"
       style={{
         padding: "16px 0",
         borderBottom: `1px solid ${C.line}`,
@@ -697,9 +729,12 @@ function DocumentRow({
           {doc.title}
         </span>
         <span style={{ fontFamily: sans, fontSize: 12, color: C.stoneText, display: "block", marginTop: 4 }}>
-          <span className="lg:hidden">{date} · </span>
+          <span className="lg:hidden">{category} · {date} · </span>
           {doc.fileFormat} · {doc.fileSize}
         </span>
+      </span>
+      <span className="hidden lg:block" style={{ fontFamily: sans, fontSize: 13, color: C.stoneText }}>
+        {category}
       </span>
       <span className="hidden lg:block" style={{ fontFamily: sans, fontSize: 13, color: C.stoneText }}>
         {date}
