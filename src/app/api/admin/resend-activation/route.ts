@@ -129,6 +129,7 @@ export async function POST(request: Request) {
       email,
       activationLink: link,
       activationEmail: emailStatus,
+      ...(!result.sent && result.blockReason ? { emailBlockReason: result.blockReason } : {}),
       expiresAt,
       ttlHours,
     });
