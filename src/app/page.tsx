@@ -682,7 +682,18 @@ function DocumentRow({
       }}
     >
       <span style={{ minWidth: 0 }}>
-        <span style={{ fontFamily: sans, fontSize: 15, fontWeight: 500, color: C.dark, display: "block" }}>
+        <span
+          style={{
+            fontFamily: sans,
+            fontSize: 15,
+            fontWeight: 500,
+            color: C.dark,
+            display: "block",
+            // General file names can be one long word; let it break inside
+            // its column instead of running into the date.
+            ...(doc.isGeneral ? { overflowWrap: "anywhere" as const } : {}),
+          }}
+        >
           {doc.title}
         </span>
         <span style={{ fontFamily: sans, fontSize: 12, color: C.stoneText, display: "block", marginTop: 4 }}>

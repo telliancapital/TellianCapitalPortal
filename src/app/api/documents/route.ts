@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/dal";
-import { listObjectsPage, presignDownload } from "@/lib/s3";
+import { getObjectMetadata, listObjectsPage, presignDownload } from "@/lib/s3";
 import { isFileManagerOnly } from "@/lib/roles";
 
 const ROOT_PREFIX = "reports/";
 /* Shared documents shown to every customer. The double slash is the
    actual key prefix in the bucket, not a typo. */
 const GENERAL_PREFIX = "General//";
+/* Optional metadata on a General file (YYYY-MM-DD): the date the portal
+   shows instead of the object's own upload time, which S3 does not let
+   anyone set. */
+const DISPLAY_DATE_METADATA = "display-date";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
@@ -22,6 +26,22 @@ export interface DocumentItem {
   downloadUrl: string;
   /** Shared file from the General folder (not a customer report). */
   isGeneral?: boolean;
+}
+
+/* The date to show for a General file: its display date if it has a valid
+   one, otherwise the upload time. Noon UTC keeps the day the same in every
+   time zone. */
+async function generalDocumentDate(key: string, lastModified?: Date): Promise<string | null> {
+  try {
+    const value = (await getObjectMetadata(key))[DISPLAY_DATE_METADATA];
+    if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const date = new Date(`${value}T12:00:00Z`);
+      if (!Number.isNaN(date.getTime())) return date.toISOString();
+    }
+  } catch (err) {
+    console.error("General document metadata error:", { name: (err as { name?: string })?.name });
+  }
+  return lastModified ? new Date(lastModified).toISOString() : null;
 }
 
 /* All PDFs in the General folder. Never throws — a missing permission or
@@ -51,7 +71,7 @@ async function listGeneralDocuments(): Promise<DocumentItem[]> {
           title: deriveTitle(filename),
           fileFormat: deriveFormat(filename),
           fileSize: formatBytes(size),
-          lastModified: lastModified ? new Date(lastModified).toISOString() : null,
+          lastModified: await generalDocumentDate(key, lastModified),
           downloadUrl: await presignDownload(key),
           isGeneral: true,
         };
