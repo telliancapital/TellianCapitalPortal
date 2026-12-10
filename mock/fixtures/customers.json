@@ -1,0 +1,104 @@
+{
+  "note": "Mock customers for local frontend work. Password for all: Demo2026!",
+  "customers": [
+    {
+      "customerId": "18395",
+      "password": "Demo2026!",
+      "scenario": "Long-term client since 2017, about 60 documents",
+      "me": {
+        "authenticated": true,
+        "username": "18395",
+        "sub": "mock-18395",
+        "groups": [
+          "User"
+        ],
+        "isAdmin": false,
+        "impersonatedBy": null,
+        "mfaEnabled": false,
+        "mfaSetUp": false,
+        "mfaRequired": false,
+        "mfaSkipped": true,
+        "phoneNumber": "+41 44 000 00 00",
+        "firstName": "Anna",
+        "lastName": "Muster",
+        "profileImageUrl": null,
+        "street": "Beispielstrasse 1",
+        "city": "Zürich",
+        "zipCode": "8001",
+        "rm": {
+          "firstName": "Lukas",
+          "lastName": "Beispiel",
+          "email": "lukas.beispiel@example.com",
+          "phone": "+41 44 000 00 01",
+          "imageUrl": null
+        }
+      }
+    },
+    {
+      "customerId": "20411",
+      "password": "Demo2026!",
+      "scenario": "New client since 09/2026, 3 own documents",
+      "me": {
+        "authenticated": true,
+        "username": "20411",
+        "sub": "mock-20411",
+        "groups": [
+          "User"
+        ],
+        "isAdmin": false,
+        "impersonatedBy": null,
+        "mfaEnabled": false,
+        "mfaSetUp": false,
+        "mfaRequired": false,
+        "mfaSkipped": true,
+        "phoneNumber": "+41 44 000 00 00",
+        "firstName": "Lea",
+        "lastName": "Neumann",
+        "profileImageUrl": null,
+        "street": "Beispielstrasse 1",
+        "city": "Zürich",
+        "zipCode": "8001",
+        "rm": {
+          "firstName": "Lukas",
+          "lastName": "Beispiel",
+          "email": "lukas.beispiel@example.com",
+          "phone": "+41 44 000 00 01",
+          "imageUrl": null
+        }
+      }
+    },
+    {
+      "customerId": "20877",
+      "password": "Demo2026!",
+      "scenario": "No own documents yet, only general ones",
+      "me": {
+        "authenticated": true,
+        "username": "20877",
+        "sub": "mock-20877",
+        "groups": [
+          "User"
+        ],
+        "isAdmin": false,
+        "impersonatedBy": null,
+        "mfaEnabled": false,
+        "mfaSetUp": false,
+        "mfaRequired": false,
+        "mfaSkipped": true,
+        "phoneNumber": "+41 44 000 00 00",
+        "firstName": "Marco",
+        "lastName": "Beispiel",
+        "profileImageUrl": null,
+        "street": "Beispielstrasse 1",
+        "city": "Zürich",
+        "zipCode": "8001",
+        "rm": {
+          "firstName": "Lukas",
+          "lastName": "Beispiel",
+          "email": "lukas.beispiel@example.com",
+          "phone": "+41 44 000 00 01",
+          "imageUrl": null
+        }
+      }
+    }
+  ]
+}

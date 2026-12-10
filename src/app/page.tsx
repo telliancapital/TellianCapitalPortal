@@ -4,23 +4,30 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PortalLayout } from "@/components/PortalLayout";
 import { MfaSettingsCard } from "@/components/MfaSettingsCard";
-import { FilterDropdown } from "@/components/FilterDropdown";
+import { CategoryTiles, type CategoryFilter } from "@/components/documents/CategoryTiles";
+import { DocumentYearGroup } from "@/components/documents/DocumentYearGroup";
+import { DocumentPreviewPanel } from "@/components/documents/DocumentPreviewPanel";
+import type { ClientDocument } from "@/components/documents/types";
 import { useAuth } from "@/lib/auth";
 import { useI18n, type Locale } from "@/lib/i18n";
 import { C, LABEL, sans, serif, selectChevron } from "@/lib/tokens";
 import { DURATION } from "@/lib/motion";
-import { DOCUMENT_CATEGORIES, type DocumentCategory } from "@/lib/documentCategory";
+import type { DocumentCategory } from "@/lib/documentCategory";
+import { displayTitle, groupYear, parseReportName, reportPeriod } from "@/lib/documentDisplay";
 
 /* ═══════════════════════════════════════════════════════════
    CLIENT DASHBOARD — "Ihre Dokumente"
-   Layout mirrors the design portal ClientDashboard; data comes
-   from /api/documents (presigned S3 download URLs).
+   Category tiles filter the list; documents are grouped by the
+   year they report on, newest year open. Data comes from
+   /api/documents (presigned S3 download URLs).
    ═══════════════════════════════════════════════════════════ */
 
-const PAGE_SIZE = 10;
 const FETCH_BATCH = 200;
 
-type SortKey = "newest" | "oldest" | "titleAsc" | "titleDesc";
+type SortKey = "newest" | "oldest";
+
+/* Key of a year group in the open/closed state. */
+const yearKey = (year: number | null) => String(year ?? "undated");
 
 interface Document {
   id: string;
@@ -110,8 +117,10 @@ export default function DocumentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
-  const [selectedCategories, setSelectedCategories] = useState<DocumentCategory[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [activeCategory, setActiveCategory] = useState<CategoryFilter>("all");
+  /* Years the client opened or closed by hand; the rest follow the default. */
+  const [openYears, setOpenYears] = useState<Record<string, boolean>>({});
+  const [previewDoc, setPreviewDoc] = useState<ClientDocument | null>(null);
 
   const hasUserMgmtAccess =
     user?.isAdmin || user?.groups.includes("InternalEmployee");
@@ -174,67 +183,90 @@ export default function DocumentsPage() {
     };
   }, [authLoading, user, hasUserMgmtAccess, fetchAll]);
 
-  const filteredDocuments = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    return documents.filter((d) => {
-      if (selectedCategories.length > 0 && !selectedCategories.includes(d.category)) return false;
-      if (!q) return true;
-      const haystack = `${d.title} ${d.filename} ${d.customerId}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [documents, searchTerm, selectedCategories]);
-
-  /* The filter offers only the categories this client has documents in. */
-  const categoryOptions = useMemo(() => {
-    const present = new Set(documents.map((d) => d.category));
-    return DOCUMENT_CATEGORIES.filter((c) => present.has(c)).map((c) => ({
-      value: c,
-      label: t(`docs.category.${c}`),
-    }));
-  }, [documents, t]);
-
-  const sortedDocuments = useMemo(() => {
-    const list = [...filteredDocuments];
-    list.sort((a, b) => {
-      // Shared General documents stay on top, whatever the sort order.
-      if (Boolean(a.isGeneral) !== Boolean(b.isGeneral)) return a.isGeneral ? -1 : 1;
-      switch (sortKey) {
-        case "newest":
-          return (b.lastModified ?? "").localeCompare(a.lastModified ?? "");
-        case "oldest":
-          return (a.lastModified ?? "").localeCompare(b.lastModified ?? "");
-        case "titleAsc":
-          return a.title.localeCompare(b.title);
-        case "titleDesc":
-          return b.title.localeCompare(a.title);
-        default:
-          return 0;
-      }
-    });
-    return list;
-  }, [filteredDocuments, sortKey]);
-
-  const totalPages = Math.max(1, Math.ceil(sortedDocuments.length / PAGE_SIZE));
-  const safePage = Math.min(currentPage, totalPages);
-  const paginatedDocuments = sortedDocuments.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
+  const formatDocDate = useCallback((iso: string | null) => formatDate(iso, locale), [locale]);
+  const categoryLabel = useCallback(
+    (category: DocumentCategory) => t(`docs.category.${category}`),
+    [t],
   );
 
-  const updateSearch = (value: string) => {
-    setSearchTerm(value);
-    setCurrentPage(1);
+  const clientDocuments = useMemo<ClientDocument[]>(
+    () =>
+      documents.map((d) => ({
+        id: d.id,
+        filename: d.filename,
+        title: displayTitle(d, { categoryLabel }),
+        category: d.category,
+        fileFormat: d.fileFormat,
+        fileSize: d.fileSize,
+        date: d.lastModified,
+        year: groupYear(d.filename, d.lastModified, d.isGeneral),
+        period: reportPeriod(d.category, d.isGeneral ? null : parseReportName(d.filename)),
+        downloadUrl: d.downloadUrl,
+      })),
+    [documents, categoryLabel],
+  );
+
+  const query = searchTerm.trim().toLowerCase();
+  const filteredDocuments = useMemo(
+    () =>
+      clientDocuments.filter((d) => {
+        if (activeCategory !== "all" && d.category !== activeCategory) return false;
+        if (!query) return true;
+        const haystack = `${d.title} ${d.filename} ${categoryLabel(d.category)} ${formatDocDate(d.date)}`;
+        return haystack.toLowerCase().includes(query);
+      }),
+    [clientDocuments, activeCategory, query, categoryLabel, formatDocDate],
+  );
+
+  /* Years in sort order (undated last), rows inside by date. */
+  const yearGroups = useMemo(() => {
+    const byYear = new Map<number | null, ClientDocument[]>();
+    for (const d of filteredDocuments) {
+      byYear.set(d.year, [...(byYear.get(d.year) ?? []), d]);
+    }
+    const newestFirst = sortKey === "newest";
+    const byDate = (a: ClientDocument, b: ClientDocument) =>
+      newestFirst
+        ? (b.date ?? "").localeCompare(a.date ?? "")
+        : (a.date ?? "").localeCompare(b.date ?? "");
+    return [...byYear.entries()]
+      .sort(([a], [b]) => {
+        if (a === null) return 1;
+        if (b === null) return -1;
+        return newestFirst ? b - a : a - b;
+      })
+      .map(([year, docs]) => ({ year, docs: docs.sort(byDate) }));
+  }, [filteredDocuments, sortKey]);
+
+  /* Filtered, searched or short lists show every year; the full list opens
+     only the newest year so a long history stays one screen tall. */
+  const openAllByDefault = activeCategory !== "all" || query !== "" || yearGroups.length <= 2;
+  const newestYear = yearGroups.reduce<number | null>(
+    (max, g) => (g.year !== null && (max === null || g.year > max) ? g.year : max),
+    null,
+  );
+  const isYearOpen = (year: number | null) =>
+    openYears[yearKey(year)] ?? (openAllByDefault || year === newestYear);
+  const allYearsOpen = yearGroups.every((g) => isYearOpen(g.year));
+  const toggleYear = (year: number | null) =>
+    setOpenYears((prev) => ({ ...prev, [yearKey(year)]: !isYearOpen(year) }));
+  const toggleAllYears = () =>
+    setOpenYears(Object.fromEntries(yearGroups.map((g) => [yearKey(g.year), !allYearsOpen])));
+
+  const selectCategory = (filter: CategoryFilter) => {
+    setActiveCategory(filter);
+    setOpenYears({});
+  };
+  const resetFilters = () => {
+    setSearchTerm("");
+    selectCategory("all");
   };
 
-  const updateCategories = (values: DocumentCategory[]) => {
-    setSelectedCategories(values);
-    setCurrentPage(1);
-  };
-
-  const updateSort = (value: SortKey) => {
-    setSortKey(value);
-    setCurrentPage(1);
-  };
+  const firstYear = clientDocuments.reduce<number | null>(
+    (min, d) => (d.year !== null && (min === null || d.year < min) ? d.year : min),
+    null,
+  );
+  const closePreview = useCallback(() => setPreviewDoc(null), []);
 
   const isAdmin = user?.isAdmin ?? false;
   const groupedByCustomer = useMemo(() => {
@@ -299,14 +331,27 @@ export default function DocumentsPage() {
             >
               {documents.length === 1
                 ? t("docs.countOne")
-                : t("docs.count", { n: documents.length })}
+                : firstYear !== null && !isAdmin
+                  ? t("docs.countSince", { n: documents.length, year: firstYear })
+                  : t("docs.count", { n: documents.length })}
             </p>
           )}
 
-          {/* Search + Filter + Sort row; wraps when the three do not fit */}
+          {!isAdmin && !initialLoading && !error && (
+            <div style={{ marginTop: 28 }}>
+              <CategoryTiles
+                documents={clientDocuments}
+                active={activeCategory}
+                onSelect={selectCategory}
+                formatDate={formatDocDate}
+              />
+            </div>
+          )}
+
+          {/* Search + expand all + sort; wraps when they do not fit */}
           <div
             className="flex flex-wrap items-end"
-            style={{ gap: 16, marginTop: 32 }}
+            style={{ gap: 16, marginTop: 28 }}
           >
             <div style={{ position: "relative", flex: 1, minWidth: 180 }}>
               <svg
@@ -330,7 +375,7 @@ export default function DocumentsPage() {
               <input
                 type="search"
                 value={searchTerm}
-                onChange={(e) => updateSearch(e.target.value)}
+                onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder={t("docs.search.placeholder")}
                 aria-label={t("docs.search.placeholder")}
                 style={{
@@ -350,14 +395,27 @@ export default function DocumentsPage() {
                 onBlur={(e) => (e.currentTarget.style.borderBottomColor = C.line)}
               />
             </div>
-            <FilterDropdown
-              options={categoryOptions}
-              selected={selectedCategories}
-              onChange={updateCategories}
-              allLabel={t("docs.filter.category.all")}
-              ariaLabel={t("docs.filter.category.label")}
-              minWidth={190}
-            />
+            {!isAdmin && yearGroups.length > 2 && !openAllByDefault && (
+              <button
+                type="button"
+                onClick={toggleAllYears}
+                className="tellian-portal-secondary-btn"
+                style={{
+                  fontFamily: sans,
+                  fontSize: 13,
+                  color: C.dark,
+                  backgroundColor: "transparent",
+                  border: `1px solid ${C.line}`,
+                  borderRadius: 2,
+                  padding: "6px 12px",
+                  minHeight: 40,
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                {allYearsOpen ? t("docs.years.collapseAll") : t("docs.years.expandAll")}
+              </button>
+            )}
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
               <label htmlFor="sort-select" style={{ ...LABEL, whiteSpace: "nowrap" }}>
                 {t("docs.sort.label")}
@@ -365,7 +423,7 @@ export default function DocumentsPage() {
               <select
                 id="sort-select"
                 value={sortKey}
-                onChange={(e) => updateSort(e.target.value as SortKey)}
+                onChange={(e) => setSortKey(e.target.value as SortKey)}
                 style={{
                   fontFamily: sans,
                   fontSize: 13,
@@ -385,8 +443,6 @@ export default function DocumentsPage() {
               >
                 <option value="newest">{t("docs.sort.newest")}</option>
                 <option value="oldest">{t("docs.sort.oldest")}</option>
-                <option value="titleAsc">{t("docs.sort.titleAsc")}</option>
-                <option value="titleDesc">{t("docs.sort.titleDesc")}</option>
               </select>
             </div>
           </div>
@@ -428,25 +484,71 @@ export default function DocumentsPage() {
               </div>
             )}
 
-            {!initialLoading && !error && sortedDocuments.length === 0 && (
-              <p
+            {!initialLoading && !error && filteredDocuments.length === 0 && (
+              <div
                 style={{
-                  fontFamily: sans,
-                  fontSize: 14,
-                  color: C.stoneText,
-                  fontStyle: "italic",
-                  padding: "48px 0",
-                  textAlign: "center",
-                  margin: 0,
+                  padding: "40px 32px",
+                  border: `1px dashed ${C.muted}`,
+                  borderRadius: 6,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  gap: 8,
                 }}
               >
-                {searchTerm || selectedCategories.length > 0
-                  ? t("docs.empty.search.headline")
-                  : t("docs.empty.headline")}
-              </p>
+                <h2 style={{ margin: 0, fontFamily: serif, fontWeight: 400, fontSize: 24, color: C.dark }}>
+                  {query
+                    ? t("docs.empty.search.headline")
+                    : activeCategory !== "all"
+                      ? t("docs.empty.category.headline")
+                      : t("docs.empty.headline")}
+                </h2>
+                <p style={{ margin: 0, fontFamily: sans, fontSize: 14, lineHeight: 1.55, color: C.stoneText, maxWidth: 520 }}>
+                  {query ? t("docs.empty.search.subtitle") : t("docs.empty.subtitle")}
+                </p>
+                {(query || activeCategory !== "all") && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="tellian-portal-cta"
+                    style={{
+                      marginTop: 8,
+                      border: "none",
+                      backgroundColor: C.purple,
+                      color: C.bg,
+                      padding: "12px 18px",
+                      minHeight: 44,
+                      cursor: "pointer",
+                      fontFamily: sans,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      letterSpacing: "0.14em",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    {t("docs.filters.reset")}
+                  </button>
+                )}
+              </div>
             )}
 
-            {!initialLoading && !error && sortedDocuments.length > 0 && (
+            {!initialLoading && !error && !isAdmin && filteredDocuments.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {yearGroups.map((group) => (
+                  <DocumentYearGroup
+                    key={yearKey(group.year)}
+                    year={group.year}
+                    documents={group.docs}
+                    isOpen={isYearOpen(group.year)}
+                    onToggle={() => toggleYear(group.year)}
+                    onOpenDocument={setPreviewDoc}
+                    formatDate={formatDocDate}
+                  />
+                ))}
+              </div>
+            )}
+
+            {!initialLoading && !error && isAdmin && documents.length > 0 && (
               <>
                 <div style={{ display: "flex", flexDirection: "column" }}>
                   <div
@@ -463,52 +565,18 @@ export default function DocumentsPage() {
                     <span />
                   </div>
 
-                  {isAdmin && groupedByCustomer
-                    ? groupedByCustomer.map(({ customerId, docs }) => (
-                        <CustomerGroup
-                          key={customerId}
-                          customerId={customerId}
-                          docs={docs}
-                          locale={locale}
-                          isOpen={expanded.has(customerId)}
-                          onToggle={() => toggleExpanded(customerId)}
-                          downloadLabel={t("docs.download")}
-                        />
-                      ))
-                    : paginatedDocuments.map((doc) => (
-                        <DocumentRow
-                          key={doc.id}
-                          doc={doc}
-                          locale={locale}
-                          downloadLabel={t("docs.download")}
-                        />
-                      ))}
+                  {groupedByCustomer?.map(({ customerId, docs }) => (
+                    <CustomerGroup
+                      key={customerId}
+                      customerId={customerId}
+                      docs={docs}
+                      locale={locale}
+                      isOpen={expanded.has(customerId)}
+                      onToggle={() => toggleExpanded(customerId)}
+                      downloadLabel={t("docs.download")}
+                    />
+                  ))}
                 </div>
-
-                {!isAdmin && totalPages > 1 && (
-                  <div
-                    className="flex items-center justify-between"
-                    style={{ marginTop: 32, paddingTop: 24, fontFamily: sans }}
-                  >
-                    <div style={{ fontSize: 13, color: C.stoneText }}>
-                      {t("docs.pagination.info", { current: safePage, total: totalPages })}
-                    </div>
-                    <div className="flex gap-2">
-                      <PageButton
-                        label="Previous page"
-                        disabled={safePage === 1}
-                        onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
-                        direction="prev"
-                      />
-                      <PageButton
-                        label="Next page"
-                        disabled={safePage === totalPages}
-                        onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
-                        direction="next"
-                      />
-                    </div>
-                  </div>
-                )}
               </>
             )}
           </div>
@@ -680,7 +748,23 @@ export default function DocumentsPage() {
         .tellian-portal-kontakt:hover span { text-decoration: underline; text-underline-offset: 3px; }
         .tellian-portal-cta { transition: background-color ${DURATION.fast}ms ease; }
         .tellian-portal-cta:hover { background-color: ${C.purpleHover} !important; }
+        .tellian-portal-document-row:hover { background-color: ${C.bg}; }
+        .tellian-portal-document-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+        .tellian-portal-download { transition: background-color ${DURATION.fast}ms ease, color ${DURATION.fast}ms ease; }
+        .tellian-portal-download:hover,
+        .tellian-portal-preview-close:hover { color: ${C.dark}; background-color: ${C.bgSecondary}; }
+        .tellian-portal-year-toggle:hover { background-color: ${C.bg} !important; }
+        .tellian-portal-secondary-btn:hover { border-color: ${C.stone} !important; }
+        .tellian-portal-document-title:focus-visible,
+        .tellian-portal-download:focus-visible,
+        .tellian-portal-year-toggle:focus-visible,
+        .tellian-portal-secondary-btn:focus-visible,
+        .tellian-portal-preview-close:focus-visible { outline: 2px solid ${C.purple}; outline-offset: 2px; }
       `}</style>
+
+      {previewDoc && (
+        <DocumentPreviewPanel doc={previewDoc} onClose={closePreview} formatDate={formatDocDate} />
+      )}
     </PortalLayout>
   );
 }
@@ -826,43 +910,5 @@ function CustomerGroup({
         </div>
       )}
     </div>
-  );
-}
-
-function PageButton({
-  label,
-  disabled,
-  onClick,
-  direction,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  direction: "prev" | "next";
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={label}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: 40,
-        height: 40,
-        border: `1px solid ${C.line}`,
-        borderRadius: 2,
-        background: "transparent",
-        color: C.dark,
-        cursor: disabled ? "not-allowed" : "pointer",
-        opacity: disabled ? 0.3 : 1,
-      }}
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-        {direction === "prev" ? <path d="M15 18l-6-6 6-6" /> : <path d="M9 6l6 6-6 6" />}
-      </svg>
-    </button>
   );
 }

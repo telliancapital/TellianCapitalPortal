@@ -33,11 +33,25 @@ const securityHeaders = [
   },
 ];
 
+/* Local frontend work only: with MOCK_API_URL set (npm run dev:mock), every
+/api/* call goes to the mock server in mock/ instead of the route
+handlers. Unset in every deployed environment. */
+const mockApiUrl = process.env.MOCK_API_URL;
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  ...(mockApiUrl && {
+    async rewrites() {
+      return {
+        beforeFiles: [{ source: "/api/:path*", destination: `${mockApiUrl}/api/:path*` }],
+        afterFiles: [],
+        fallback: [],
+      };
+    },
+  }),
 };
 
 export default nextConfig;

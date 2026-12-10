@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:mock": "MOCK_API_URL=http://localhost:4400 next dev -p 3400",
+    "mock:api": "node mock/server.mjs",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint"

@@ -1,0 +1,94 @@
+{
+  "documents": [
+    {
+      "id": "General//Marktausblick_2027.pdf",
+      "key": "General//Marktausblick_2027.pdf",
+      "customerId": "",
+      "filename": "Marktausblick_2027.pdf",
+      "title": "Marktausblick 2027",
+      "category": "general",
+      "fileFormat": "PDF",
+      "fileSize": "2.4 MB",
+      "lastModified": "2026-12-01T12:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf",
+      "isGeneral": true
+    },
+    {
+      "id": "General//Allgemeine_Geschaeftsbedingungen.pdf",
+      "key": "General//Allgemeine_Geschaeftsbedingungen.pdf",
+      "customerId": "",
+      "filename": "Allgemeine_Geschaeftsbedingungen.pdf",
+      "title": "Allgemeine Geschaeftsbedingungen",
+      "category": "general",
+      "fileFormat": "PDF",
+      "fileSize": "318 KB",
+      "lastModified": "2025-11-11T12:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf",
+      "isGeneral": true
+    },
+    {
+      "id": "General//Datenschutzerklaerung.pdf",
+      "key": "General//Datenschutzerklaerung.pdf",
+      "customerId": "",
+      "filename": "Datenschutzerklaerung.pdf",
+      "title": "Datenschutzerklaerung",
+      "category": "general",
+      "fileFormat": "PDF",
+      "fileSize": "204 KB",
+      "lastModified": "2025-11-11T12:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf",
+      "isGeneral": true
+    },
+    {
+      "id": "General//Tellian_Capital_Kurzprofil.pdf",
+      "key": "General//Tellian_Capital_Kurzprofil.pdf",
+      "customerId": "",
+      "filename": "Tellian_Capital_Kurzprofil.pdf",
+      "title": "Tellian Capital Kurzprofil",
+      "category": "general",
+      "fileFormat": "PDF",
+      "fileSize": "1.6 MB",
+      "lastModified": "2026-11-11T12:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf",
+      "isGeneral": true
+    },
+    {
+      "id": "reports/20411/Kundensegmentierung2026_20411_05092026.pdf",
+      "key": "reports/20411/Kundensegmentierung2026_20411_05092026.pdf",
+      "customerId": "20411",
+      "filename": "Kundensegmentierung2026_20411_05092026.pdf",
+      "title": "Kundensegmentierung2026 20411 05092026",
+      "category": "segmentation",
+      "fileFormat": "PDF",
+      "fileSize": "186 KB",
+      "lastModified": "2026-11-11T08:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf"
+    },
+    {
+      "id": "reports/20411/Vermoegensuebersicht_20411_30092026.pdf",
+      "key": "reports/20411/Vermoegensuebersicht_20411_30092026.pdf",
+      "customerId": "20411",
+      "filename": "Vermoegensuebersicht_20411_30092026.pdf",
+      "title": "Vermoegensuebersicht 20411 30092026",
+      "category": "general",
+      "fileFormat": "PDF",
+      "fileSize": "241 KB",
+      "lastModified": "2026-11-11T08:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf"
+    },
+    {
+      "id": "reports/20411/Quartalsbericht2026Q3_20411_20102026.pdf",
+      "key": "reports/20411/Quartalsbericht2026Q3_20411_20102026.pdf",
+      "customerId": "20411",
+      "filename": "Quartalsbericht2026Q3_20411_20102026.pdf",
+      "title": "Quartalsbericht2026Q3 20411 20102026",
+      "category": "quarterly",
+      "fileFormat": "PDF",
+      "fileSize": "412 KB",
+      "lastModified": "2026-11-11T08:00:00.000Z",
+      "downloadUrl": "/api/mock-files/sample.pdf"
+    }
+  ],
+  "nextCursor": null,
+  "isAdmin": false
+}
