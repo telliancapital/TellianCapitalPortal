@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { consumeAuthAttempt, tooManyAttemptsResponse } from "@/lib/rateLimit";
 import { AdminListGroupsForUserCommand } from "@aws-sdk/client-cognito-identity-provider";
 import { COGNITO_GROUPS, cognito, getUserPoolId } from "@/lib/cognito";
 import { findActivationUser, nowIso, updateActivation } from "@/lib/activation";
@@ -13,6 +14,9 @@ interface OpenBody {
  * `openedAt` on first open and tells the page which step to resume at.
  */
 export async function POST(request: Request) {
+  const limit = consumeAuthAttempt(request, "activate");
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
+
   let body: OpenBody;
   try {
     body = (await request.json()) as OpenBody;

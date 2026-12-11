@@ -7,6 +7,12 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { cognito, getClientId } from "@/lib/cognito";
 import { assertRoleForMode, isLoginMode, type LoginMode } from "@/lib/loginRole";
+import { resolveMfaSetupChallenge } from "@/lib/mfa";
+import {
+  clearAuthAttempts,
+  consumeAuthAttempt,
+  tooManyAttemptsResponse,
+} from "@/lib/rateLimit";
 import { setSessionCookie } from "@/lib/session";
 import { recordLogin } from "@/lib/activation";
 
@@ -39,6 +45,9 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+
+  const limit = consumeAuthAttempt(request, "challenge", customerId);
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
 
   let challengeResponses: Record<string, string>;
 
@@ -104,16 +113,37 @@ export async function POST(request: Request) {
       }
     }
 
-    if (response.ChallengeName) {
+    let auth = response.AuthenticationResult;
+    let nextChallenge = response.ChallengeName as string | undefined;
+    let nextSession = response.Session;
+
+    // A first password was just set and no authenticator exists yet. The
+    // server decides whether one must be set up now.
+    if (
+      nextChallenge === "MFA_SETUP" &&
+      challengeName === "NEW_PASSWORD_REQUIRED" &&
+      body.newPassword
+    ) {
+      const outcome = await resolveMfaSetupChallenge(customerId, body.newPassword);
+      if (outcome.kind === "signedIn") {
+        auth = outcome.auth;
+        nextChallenge = undefined;
+      } else if (outcome.kind === "challenge") {
+        nextChallenge = outcome.challengeName;
+        nextSession = outcome.session;
+      }
+    }
+
+    if (nextChallenge) {
+      clearAuthAttempts(request, "challenge", customerId);
       return NextResponse.json({
         status: "CHALLENGE",
-        challengeName: response.ChallengeName,
-        session: response.Session,
+        challengeName: nextChallenge,
+        session: nextSession,
         customerId,
       });
     }
 
-    const auth = response.AuthenticationResult;
     if (!auth?.IdToken || !auth.AccessToken) {
       return NextResponse.json(
         { error: "Authentication failed" },
@@ -132,6 +162,7 @@ export async function POST(request: Request) {
       expiresAt: Date.now() + (auth.ExpiresIn ?? 3600) * 1000,
     });
     void recordLogin(customerId);
+    clearAuthAttempts(request, "challenge", customerId);
 
     return NextResponse.json({ status: "OK" });
   } catch (err) {
@@ -147,13 +178,12 @@ export async function POST(request: Request) {
     console.error("Challenge error:", err);
     if (err instanceof NotAuthorizedException) {
       return NextResponse.json(
-        { error: err.message ?? "Session expired or invalid" },
+        { error: "Session expired or invalid" },
         { status: 401 },
       );
     }
-    const e = err as { message?: string };
     return NextResponse.json(
-      { error: e.message ?? "Challenge response failed" },
+      { error: "Challenge response failed" },
       { status: 500 },
     );
   }

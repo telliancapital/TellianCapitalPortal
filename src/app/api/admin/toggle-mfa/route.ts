@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     }
 
     // 2. Always write the admin-intent flag to all three standard
-    // attributes. /api/auth/check-mfa-skip and /api/admin/users read these
+    // attributes. The sign-in routes and /api/admin/users read these
     // to decide whether to prompt the user, regardless of the Cognito
     // preference state. Writing all three keeps the read paths consistent.
     let attrFlagSet = false;

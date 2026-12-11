@@ -136,10 +136,6 @@ const translations = {
     de: "Bestätigungscode",
     en: "Verification code",
   },
-  "challenge.mfaSetup.skip": {
-    de: "Vorerst überspringen",
-    en: "Skip for now",
-  },
   "challenge.mfaSetup.skipped": {
     de: "MFA-Einrichtung übersprungen. Bitte erneut anmelden.",
     en: "MFA setup skipped. Please sign in again.",

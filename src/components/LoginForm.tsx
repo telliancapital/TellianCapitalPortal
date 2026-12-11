@@ -257,9 +257,7 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
         window.location.assign("/");
         return;
       }
-      // Admin forced MFA but user has no TOTP yet → show setup screen
-      // (with a Skip button that performs a one-time bypass for this
-      // session, leaving the admin's flag intact).
+      // Admin forced MFA but user has no TOTP yet → show setup screen.
       const initRes = await fetch("/api/auth/optional-mfa-init", {
         method: "POST",
       });
@@ -311,22 +309,7 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
     }
   }
 
-  async function handleOptionalMfaSkip() {
-    if (stage.kind !== "optionalMfaSetup") return;
-    // Persist the opt-out so the user is not prompted again on every
-    // future login (until admin re-enables MFA from the dashboard).
-    try {
-      await fetch("/api/auth/disable-mfa", { method: "POST" });
-    } catch (e) {
-      console.error("Failed to persist MFA skip:", e);
-    }
-    window.location.assign("/");
-  }
-
-  function handleAuthResponse(
-    data: LoginResponse,
-    options?: { passwordOverride?: string; noAutoSkip?: boolean },
-  ) {
+  function handleAuthResponse(data: LoginResponse) {
     if (data.status === "OK") {
       void completePostLogin();
       return;
@@ -347,43 +330,9 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
       data.customerId &&
       data.challengeName === "MFA_SETUP"
     ) {
-      if (options?.noAutoSkip) {
-        void startMfaSetup(data.session, data.customerId);
-        return;
-      }
-
-      const checkSkip = async () => {
-        try {
-          const checkRes = await fetch("/api/auth/check-mfa-skip", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username: data.customerId }),
-          });
-          const checkData = await checkRes.json();
-          if (checkData.skipped) {
-            // User previously skipped — authenticate via admin API
-            const skipRes = await fetch("/api/auth/skip-mfa", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                customerId: data.customerId,
-                password: options?.passwordOverride || password,
-                mode,
-              }),
-            });
-            const skipData = (await skipRes.json()) as LoginResponse;
-            if (skipRes.ok && skipData.status === "OK") {
-              window.location.assign("/");
-              return;
-            }
-          }
-        } catch (e) {
-          console.error("MFA skip check failed:", e);
-        }
-        // Not skipped or skip failed — show MFA setup UI
-        void startMfaSetup(data.session!, data.customerId!);
-      };
-      void checkSkip();
+      // The server returns MFA_SETUP only when an authenticator is
+      // required for this account, so there is nothing to skip here.
+      void startMfaSetup(data.session, data.customerId);
       return;
     }
     if (
@@ -408,50 +357,6 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
     }
     setError(data.error ?? t(config.errorKey));
     setLoading(false);
-  }
-
-  async function handleSkipMfa() {
-    if (stage.kind !== "mfaSetup" && stage.kind !== "mfa") return;
-    const customerIdArg = stage.customerId;
-    setError(null);
-    setLoading(true);
-    try {
-      // The skip preference is managed entirely through Cognito attributes
-      // in the /api/auth/skip-mfa call below.
-      const skipRes = await fetch("/api/auth/skip-mfa", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerId: customerIdArg,
-          password,
-          mode,
-        }),
-      });
-      const skipData = (await skipRes.json()) as LoginResponse;
-
-      if (!skipRes.ok) {
-        setError(skipData.error ?? t(config.errorKey));
-        setLoading(false);
-        return;
-      }
-
-      // On OK or if Cognito still returns MFA_SETUP (which means the admin
-      // flow disabled it but the session is valid) — redirect to dashboard.
-      if (
-        skipData.status === "OK" ||
-        skipData.challengeName === "MFA_SETUP"
-      ) {
-        window.location.assign("/");
-        return;
-      }
-
-      // Any other unexpected challenge — show an error
-      setError(skipData.error ?? t(config.errorKey));
-      setLoading(false);
-    } catch {
-      setError(t(config.errorKey));
-      setLoading(false);
-    }
   }
 
   async function handleMfaSetupVerify(e: React.FormEvent) {
@@ -573,7 +478,7 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
         setPassword(p);
         setNewPassword("");
         setConfirmPassword("");
-        handleAuthResponse(data, { passwordOverride: p });
+        handleAuthResponse(data);
       } else {
         handleAuthResponse(data);
       }
@@ -763,14 +668,6 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
             required
           />
           <SecondaryButton loading={loading} label={t("challenge.submit")} />
-          <button
-            type="button"
-            onClick={handleOptionalMfaSkip}
-            disabled={loading}
-            style={skipButtonStyle(loading)}
-          >
-            {t("challenge.mfaSetup.skip")}
-          </button>
         </form>
       ) : stage.kind === "mfaSetup" ? (
         <form onSubmit={handleMfaSetupVerify} noValidate style={formStyle}>
@@ -790,14 +687,6 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
             required
           />
           <SecondaryButton loading={loading} label={t("challenge.submit")} />
-          <button
-            type="button"
-            onClick={handleSkipMfa}
-            disabled={loading}
-            style={skipButtonStyle(loading)}
-          >
-            {t("challenge.mfaSetup.skip")}
-          </button>
         </form>
       ) : (
         <form onSubmit={handleChallenge} noValidate style={formStyle}>
@@ -958,16 +847,6 @@ export default function LoginForm({ mode }: { mode: LoginMode }) {
                 : undefined
             }
           />
-          {stage.kind === "mfa" && (
-            <button
-              type="button"
-              onClick={handleSkipMfa}
-              disabled={loading}
-              style={skipButtonStyle(loading)}
-            >
-              {t("challenge.mfaSetup.skip")}
-            </button>
-          )}
         </form>
       )}
     </div>
@@ -1240,25 +1119,6 @@ function SecondaryButton({
       )}
     </button>
   );
-}
-
-function skipButtonStyle(loading: boolean): React.CSSProperties {
-  return {
-    width: "100%",
-    minHeight: 48,
-    background: "transparent",
-    border: `1px solid ${C.line}`,
-    borderRadius: 0,
-    color: C.stone,
-    fontFamily: sans,
-    fontSize: 11,
-    fontWeight: 500,
-    letterSpacing: "0.16em",
-    textTransform: "uppercase",
-    cursor: loading ? "not-allowed" : "pointer",
-    opacity: loading ? 0.6 : 1,
-    outline: "none",
-  };
 }
 
 const formStyle: React.CSSProperties = {

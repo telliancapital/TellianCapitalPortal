@@ -7,6 +7,12 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { cognito, getClientId, getUserPoolId } from "@/lib/cognito";
 import { assertRoleForMode } from "@/lib/loginRole";
+import { resolveMfaSetupChallenge } from "@/lib/mfa";
+import {
+  clearAuthAttempts,
+  consumeAuthAttempt,
+  tooManyAttemptsResponse,
+} from "@/lib/rateLimit";
 import { setSessionCookie } from "@/lib/session";
 import { recordLogin } from "@/lib/activation";
 
@@ -15,7 +21,9 @@ interface StaffLoginBody {
   password?: string;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/* Quotes and backslashes are excluded as well: the address is placed
+   inside a quoted Cognito filter string below. */
+const EMAIL_RE = /^[^\s@"\\]+@[^\s@"\\]+\.[^\s@"\\]+$/;
 
 async function resolveUsernameByEmail(email: string): Promise<{
   username: string | null;
@@ -66,6 +74,9 @@ export async function POST(request: Request) {
     );
   }
 
+  const limit = consumeAuthAttempt(request, "staff-login", email);
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
+
   const { username: resolvedUsername, count } =
     await resolveUsernameByEmail(email);
 
@@ -92,17 +103,35 @@ export async function POST(request: Request) {
       }),
     );
 
-    if (response.ChallengeName) {
+    let auth = response.AuthenticationResult;
+    let challengeName = response.ChallengeName as string | undefined;
+    let session = response.Session;
+
+    // The password is correct but no authenticator exists yet. The server
+    // decides whether one must be set up now.
+    if (challengeName === "MFA_SETUP") {
+      const outcome = await resolveMfaSetupChallenge(resolvedUsername, password);
+      if (outcome.kind === "signedIn") {
+        auth = outcome.auth;
+        challengeName = undefined;
+      } else if (outcome.kind === "challenge") {
+        challengeName = outcome.challengeName;
+        session = outcome.session;
+      }
+    }
+
+    if (challengeName) {
+      // The password was accepted; only the next step is still open.
+      clearAuthAttempts(request, "staff-login", email);
       return NextResponse.json({
         status: "CHALLENGE",
-        challengeName: response.ChallengeName,
-        session: response.Session,
+        challengeName,
+        session,
         customerId: resolvedUsername,
         email,
       });
     }
 
-    const auth = response.AuthenticationResult;
     if (!auth?.IdToken || !auth.AccessToken) {
       return NextResponse.json(
         { error: "Authentication failed" },
@@ -121,6 +150,7 @@ export async function POST(request: Request) {
       expiresAt: Date.now() + (auth.ExpiresIn ?? 3600) * 1000,
     });
     void recordLogin(resolvedUsername);
+    clearAuthAttempts(request, "staff-login", email);
 
     return NextResponse.json({ status: "OK" });
   } catch (err) {
