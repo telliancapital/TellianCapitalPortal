@@ -8,6 +8,11 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { cognito, getClientId } from "@/lib/cognito";
 import { assertRoleForMode, isLoginMode, type LoginMode } from "@/lib/loginRole";
+import {
+  clearAuthAttempts,
+  consumeAuthAttempt,
+  tooManyAttemptsResponse,
+} from "@/lib/rateLimit";
 import { setSessionCookie } from "@/lib/session";
 import { recordLogin } from "@/lib/activation";
 
@@ -34,6 +39,9 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+
+  const limit = consumeAuthAttempt(request, "mfa-setup", customerId);
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
 
   try {
     const verify = await cognito.send(
@@ -88,6 +96,7 @@ export async function POST(request: Request) {
       expiresAt: Date.now() + (auth.ExpiresIn ?? 3600) * 1000,
     });
     void recordLogin(customerId);
+    clearAuthAttempts(request, "mfa-setup", customerId);
 
     return NextResponse.json({ status: "OK" });
   } catch (err) {

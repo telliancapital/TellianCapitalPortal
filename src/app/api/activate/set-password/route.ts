@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { consumeAuthAttempt, tooManyAttemptsResponse } from "@/lib/rateLimit";
 import {
   AdminInitiateAuthCommand,
   AdminSetUserPasswordCommand,
@@ -37,6 +38,9 @@ function meetsPolicy(pw: string): boolean {
  * dashboard. Rejected if the customer number was not verified first.
  */
 export async function POST(request: Request) {
+  const limit = consumeAuthAttempt(request, "activate");
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
+
   let body: SetPasswordBody;
   try {
     body = (await request.json()) as SetPasswordBody;

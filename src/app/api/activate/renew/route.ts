@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { consumeAuthAttempt, tooManyAttemptsResponse } from "@/lib/rateLimit";
 import { AdminListGroupsForUserCommand } from "@aws-sdk/client-cognito-identity-provider";
 import { COGNITO_GROUPS, cognito, getUserPoolId } from "@/lib/cognito";
 import {
@@ -36,6 +37,9 @@ function refuse(code: RenewErrorCode, status: number): NextResponse {
  * request can be made again.
  */
 export async function POST(request: Request) {
+  const limit = consumeAuthAttempt(request, "activate");
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
+
   let body: RenewBody;
   try {
     body = (await request.json()) as RenewBody;

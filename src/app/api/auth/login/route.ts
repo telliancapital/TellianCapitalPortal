@@ -6,6 +6,12 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { cognito, getClientId } from "@/lib/cognito";
 import { assertRoleForMode } from "@/lib/loginRole";
+import { resolveMfaSetupChallenge } from "@/lib/mfa";
+import {
+  clearAuthAttempts,
+  consumeAuthAttempt,
+  tooManyAttemptsResponse,
+} from "@/lib/rateLimit";
 import { setSessionCookie } from "@/lib/session";
 import { recordLogin } from "@/lib/activation";
 
@@ -31,6 +37,10 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+
+  const limit = consumeAuthAttempt(request, "login", customerId);
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
+
   try {
     const command = new InitiateAuthCommand({
       AuthFlow: "USER_PASSWORD_AUTH",
@@ -43,16 +53,34 @@ export async function POST(request: Request) {
 
     const response = await cognito.send(command);
 
-    if (response.ChallengeName) {
+    let auth = response.AuthenticationResult;
+    let challengeName = response.ChallengeName as string | undefined;
+    let session = response.Session;
+
+    // The password is correct but no authenticator exists yet. The server
+    // decides whether one must be set up now.
+    if (challengeName === "MFA_SETUP") {
+      const outcome = await resolveMfaSetupChallenge(customerId, password);
+      if (outcome.kind === "signedIn") {
+        auth = outcome.auth;
+        challengeName = undefined;
+      } else if (outcome.kind === "challenge") {
+        challengeName = outcome.challengeName;
+        session = outcome.session;
+      }
+    }
+
+    if (challengeName) {
+      // The password was accepted; only the next step is still open.
+      clearAuthAttempts(request, "login", customerId);
       return NextResponse.json({
         status: "CHALLENGE",
-        challengeName: response.ChallengeName,
-        session: response.Session,
+        challengeName,
+        session,
         customerId,
       });
     }
 
-    const auth = response.AuthenticationResult;
     if (!auth?.IdToken || !auth.AccessToken) {
       return NextResponse.json(
         { error: "Authentication failed" },
@@ -71,6 +99,7 @@ export async function POST(request: Request) {
       expiresAt: Date.now() + (auth.ExpiresIn ?? 3600) * 1000,
     });
     void recordLogin(customerId);
+    clearAuthAttempts(request, "login", customerId);
 
     return NextResponse.json({ status: "OK" });
   } catch (err) {

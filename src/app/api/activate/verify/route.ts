@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { consumeAuthAttempt, tooManyAttemptsResponse } from "@/lib/rateLimit";
 import { findActivationUser, nowIso, updateActivation } from "@/lib/activation";
 import { lookupErrorResponse } from "../shared";
 
@@ -9,6 +10,9 @@ interface VerifyBody {
 
 /** Step 1 — the customer proves they know their customer number. */
 export async function POST(request: Request) {
+  const limit = consumeAuthAttempt(request, "activate");
+  if (!limit.ok) return tooManyAttemptsResponse(limit);
+
   let body: VerifyBody;
   try {
     body = (await request.json()) as VerifyBody;
