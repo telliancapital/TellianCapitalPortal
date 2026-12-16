@@ -13,6 +13,7 @@ import {
   isValidGroup,
 } from "@/lib/cognito";
 import { requireApiGroup } from "@/lib/dal";
+import { STAFF_EMAIL_DOMAIN_ERROR, isStaffEmailAllowed } from "@/lib/roles";
 import {
   buildActivationLink,
   buildRenewalLink,
@@ -163,6 +164,12 @@ export async function POST(request: Request) {
     if (!EMAIL_RE.test(email)) {
       return NextResponse.json(
         { error: "The email address is not in a valid format." },
+        { status: 400 },
+      );
+    }
+    if (!isStaffEmailAllowed(email)) {
+      return NextResponse.json(
+        { error: STAFF_EMAIL_DOMAIN_ERROR },
         { status: 400 },
       );
     }

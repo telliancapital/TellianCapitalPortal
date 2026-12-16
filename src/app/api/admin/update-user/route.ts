@@ -5,6 +5,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { COGNITO_GROUPS, cognito, getUserPoolId } from "@/lib/cognito";
 import { requireApiGroup } from "@/lib/dal";
+import { STAFF_EMAIL_DOMAIN_ERROR, isStaffEmailAllowed } from "@/lib/roles";
 
 interface UpdateUserBody {
   username?: string;
@@ -88,6 +89,7 @@ export async function POST(request: Request) {
   }
 
   let role: string;
+  let isStaff: boolean;
   try {
     const groupsData = await cognito.send(
       new AdminListGroupsForUserCommand({
@@ -96,9 +98,19 @@ export async function POST(request: Request) {
       }),
     );
     role = groupsData.Groups?.[0]?.GroupName ?? COGNITO_GROUPS.USER;
+    isStaff =
+      groupsData.Groups?.some((g) => isStaffRole(g.GroupName ?? "")) ?? false;
   } catch (err) {
     console.error("Update user error (fetch groups)", err);
     return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  // A staff member's email may only move to another allowed staff domain.
+  if (isStaff && !isStaffEmailAllowed(body.email)) {
+    return NextResponse.json(
+      { error: STAFF_EMAIL_DOMAIN_ERROR },
+      { status: 400 },
+    );
   }
 
   const userAttributes: { Name: string; Value: string }[] = [
