@@ -25,3 +25,21 @@ export function isFileManagerOnly(groups: readonly string[]): boolean {
     !groups.includes(ROLE_GROUPS.ADMIN)
   );
 }
+
+/* Every role except the customer role (User) is limited to staff mailboxes
+   of these domains. Enforced on the server wherever a user is given a staff
+   role or a staff member's email changes. */
+export const STAFF_EMAIL_DOMAINS: readonly string[] = [
+  "telliancapital.ch",
+  "wondercode.ch",
+];
+
+export const STAFF_EMAIL_DOMAIN_ERROR =
+  "Staff accounts require a @telliancapital.ch email address.";
+
+export function isStaffEmailAllowed(email: string | undefined | null): boolean {
+  const normalized = email?.trim().toLowerCase() ?? "";
+  const at = normalized.lastIndexOf("@");
+  if (at < 1) return false;
+  return STAFF_EMAIL_DOMAINS.includes(normalized.slice(at + 1));
+}

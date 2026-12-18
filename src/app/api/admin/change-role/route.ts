@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   AdminAddUserToGroupCommand,
+  AdminGetUserCommand,
   AdminListGroupsForUserCommand,
   AdminRemoveUserFromGroupCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
@@ -11,6 +12,7 @@ import {
   isValidGroup,
 } from "@/lib/cognito";
 import { requireApiGroup } from "@/lib/dal";
+import { STAFF_EMAIL_DOMAIN_ERROR, isStaffEmailAllowed } from "@/lib/roles";
 
 interface ChangeRoleBody {
   username?: string;
@@ -44,6 +46,22 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (newRole !== COGNITO_GROUPS.USER) {
+      const target = await cognito.send(
+        new AdminGetUserCommand({
+          UserPoolId: getUserPoolId(),
+          Username: username,
+        }),
+      );
+      const email = target.UserAttributes?.find((a) => a.Name === "email")?.Value;
+      if (!isStaffEmailAllowed(email)) {
+        return NextResponse.json(
+          { error: STAFF_EMAIL_DOMAIN_ERROR },
+          { status: 400 },
+        );
+      }
+    }
+
     const existing = await cognito.send(
       new AdminListGroupsForUserCommand({
         UserPoolId: getUserPoolId(),
